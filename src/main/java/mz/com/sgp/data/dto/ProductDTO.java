@@ -35,6 +35,13 @@ public class ProductDTO extends AuditableDTO<ProductDTO> {
 
 	private Long unitId;
 
+	/** Stock mínimo de alerta na unidade do produto; vazio usa o valor por omissão (5). */
+	private BigDecimal minStock;
+
+	public BigDecimal getMinStock() { return minStock; }
+
+	public void setMinStock(BigDecimal minStock) { this.minStock = minStock; }
+
 	/** Só leitura: indica se o produto tem saldo de stock diferente de zero. */
 	private Boolean hasStock;
 

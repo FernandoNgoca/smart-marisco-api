@@ -40,6 +40,9 @@ public class ClientServices {
 	SaleRepository saleRepository;
 
 	@Autowired
+	AuditService audit;
+
+	@Autowired
 	PagedResourcesAssembler<ClientDTO> assembler;
 
 	public PagedModel<EntityModel<ClientDTO>> findAll(Pageable pageable, String search) {
@@ -107,6 +110,8 @@ public class ClientServices {
 		}
 
 		entity.setStatus(EntityState.INACTIVE);
+		audit.record(mz.com.sgp.model.AuditAction.CLIENT_DISABLED, "CLIENT", id, "Cliente "
+				+ (entity.getFirstName() + " " + (entity.getLastName() == null ? "" : entity.getLastName())).trim() + " desativado");
 
 		clientRepository.save(entity);
 

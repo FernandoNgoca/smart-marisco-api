@@ -60,6 +60,38 @@ public class SaleEntity extends AuditableEntity {
     public java.time.LocalDateTime getCompletedDate() { return completedDate; }
     public void setCompletedDate(java.time.LocalDateTime value) { completedDate = value; }
 
+    /** Código da forma de pagamento (PAYMENT_METHOD.CODE). */
+    @Column(name = "PAYMENT_METHOD", length = 20)
+    private String paymentMethod;
+    @Column(name = "PAYMENT_REFERENCE", length = 60)
+    private String paymentReference;
+    @Column(name = "AMOUNT_RECEIVED", precision = 19, scale = 2)
+    private BigDecimal amountReceived;
+    @Column(name = "CHANGE_GIVEN", precision = 19, scale = 2)
+    private BigDecimal changeGiven;
+    public String getPaymentMethod() { return paymentMethod; }
+    public void setPaymentMethod(String value) { paymentMethod = value; }
+    public String getPaymentReference() { return paymentReference; }
+    public void setPaymentReference(String value) { paymentReference = value; }
+    public BigDecimal getAmountReceived() { return amountReceived; }
+    public void setAmountReceived(BigDecimal value) { amountReceived = value; }
+    public BigDecimal getChangeGiven() { return changeGiven; }
+    public void setChangeGiven(BigDecimal value) { changeGiven = value; }
+
+    /** Valor antes do desconto (só preenchido quando há desconto). */
+    @Column(name = "SUBTOTAL_VALUE", precision = 19, scale = 2)
+    private BigDecimal subtotalValue;
+    @Column(name = "DISCOUNT_AMOUNT", precision = 19, scale = 2)
+    private BigDecimal discountAmount;
+    @Column(name = "DISCOUNT_REASON", length = 120)
+    private String discountReason;
+    public BigDecimal getSubtotalValue() { return subtotalValue; }
+    public void setSubtotalValue(BigDecimal value) { subtotalValue = value; }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal value) { discountAmount = value; }
+    public String getDiscountReason() { return discountReason; }
+    public void setDiscountReason(String value) { discountReason = value; }
+
 	public ClientEntity getClient() {
 		return client;
 	}

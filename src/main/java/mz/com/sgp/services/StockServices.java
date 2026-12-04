@@ -91,8 +91,9 @@ public class StockServices {
 		return parseObject(savedEntity, StockDTO.class);
 	}
 
+	/** Grava o novo saldo. Só os movimentos de stock o chamam; não há endpoint que altere a quantidade diretamente. */
 	@Transactional
-	public StockDTO update(StockDTO stock) {
+	public StockDTO applyBalance(StockDTO stock) {
         QuantityRules.stock(stock == null ? null : stock.getQuantity());
 
 		logger.info("Atualizando Estoque!");

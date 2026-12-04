@@ -42,6 +42,12 @@ public class SaleItemEntity extends AuditableEntity {
     public BigDecimal getUnitPrice() { return unitPrice; }
     public void setUnitPrice(BigDecimal value) { unitPrice = value; }
 
+    /** Preço de compra no momento da venda (ou da conclusão do pedido); NULL em vendas antigas. */
+    @Column(name = "UNIT_COST", precision = 19, scale = 2)
+    private BigDecimal unitCost;
+    public BigDecimal getUnitCost() { return unitCost; }
+    public void setUnitCost(BigDecimal value) { unitCost = value; }
+
 	public ProductEntity getProduct() {
 		return product;
 	}
