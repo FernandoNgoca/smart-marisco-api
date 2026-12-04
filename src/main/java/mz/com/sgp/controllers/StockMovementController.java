@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import mz.com.sgp.config.audit.entity.EntityState;
+import mz.com.sgp.data.dto.StockAdjustmentDTO;
 import mz.com.sgp.data.dto.StockMovementDTO;
 import mz.com.sgp.services.StockMovementServices;
 
@@ -41,8 +42,13 @@ public class StockMovementController {
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
 	public StockMovementDTO create(@RequestBody StockMovementDTO stockMovement) {
-		stockMovement.setDescription("Movimento manual");
-        return stockMovementServices.create(stockMovement);
+        return stockMovementServices.registerEntry(stockMovement);
+	}
+
+	/** Só o gerente: a regra geral de /api/** em SecurityConfig. */
+	@PostMapping(value = "/adjustments", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+	public StockMovementDTO adjust(@RequestBody StockAdjustmentDTO adjustment) {
+		return stockMovementServices.adjust(adjustment);
 	}
 
 	@GetMapping(value = "/product/{productId}", produces = MediaType.APPLICATION_JSON_VALUE)

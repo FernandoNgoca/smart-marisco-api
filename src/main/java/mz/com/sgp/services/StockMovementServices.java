@@ -4,6 +4,8 @@ import mz.com.sgp.validation.QuantityRules;
 
 import static mz.com.sgp.mapper.ObjectMapper.parseObject;
 
+import java.math.BigDecimal;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,14 +16,18 @@ import org.springframework.hateoas.EntityModel;
 import org.springframework.hateoas.Link;
 import org.springframework.hateoas.PagedModel;
 import org.springframework.hateoas.server.mvc.WebMvcLinkBuilder;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.transaction.Transactional;
 import mz.com.sgp.config.audit.entity.EntityState;
 import mz.com.sgp.controllers.StockMovementController;
+import mz.com.sgp.data.dto.StockAdjustmentDTO;
 import mz.com.sgp.data.dto.StockDTO;
 import mz.com.sgp.data.dto.StockMovementDTO;
 import mz.com.sgp.exception.ResourceNotFoundException;
+import mz.com.sgp.model.AdjustmentReason;
 import mz.com.sgp.model.MovementType;
 import mz.com.sgp.model.StockMovementEntity;
 import mz.com.sgp.repository.StockMovementRepository;
@@ -41,6 +47,12 @@ public class StockMovementServices {
 	private StockServices stockServices;
 
     @Autowired private mz.com.sgp.repository.StockRepository stocks;
+
+    private static final int MAX_NOTE = 200;
+
+    private static ResponseStatusException bad(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
 
 	public PagedModel<EntityModel<StockMovementDTO>> findAll(Pageable pageable) {
 		logger.info("A obter todos os Movimentos do Produto!");
@@ -63,25 +75,57 @@ public class StockMovementServices {
 
         var entity = parseObject(stockMovement, StockMovementEntity.class);
         var dto = parseObject(stockMovementRepository.save(entity), StockMovementDTO.class);
-        this.stockServices.update(stockDTO);
+        this.stockServices.applyBalance(stockDTO);
 
 		// addHateoasLinks(dto);
 		return dto;
 	}
 
-	public StockMovementDTO update(StockMovementDTO stockMovement) {
-        QuantityRules.positive(stockMovement == null ? null : stockMovement.getQuantity());
+	/** Entrada registada à mão. As saídas manuais passam por {@link #adjust}, que obriga a um motivo. */
+	@Transactional
+	public StockMovementDTO registerEntry(StockMovementDTO entry) {
+		if (entry == null) throw bad("Indique a quantidade a entrar.");
+		if (entry.getType() != null && entry.getType() != MovementType.ENTRY)
+			throw bad("As saídas manuais registam-se como ajuste de stock, com motivo.");
+		entry.setType(MovementType.ENTRY);
+		entry.setReason(null);
+		entry.setDescription("Entrada manual");
+		return create(entry);
+	}
 
-		logger.info("Atualizando Estoque!");
-		StockMovementEntity entity = stockMovementRepository.findById(stockMovement.getId()).orElseThrow(
-				() -> new ResourceNotFoundException("Não foi encontrado movimento de estoque para esse Id!"));
+	/**
+	 * Quebras, perdas, consumo interno e acertos de contagem. Num acerto o gerente indica o que contou
+	 * e o movimento (entrada ou saída) é a diferença para o stock atual.
+	 */
+	@Transactional
+	public StockMovementDTO adjust(StockAdjustmentDTO request) {
+		if (request == null || request.reason() == null) throw bad("Indique o motivo do ajuste.");
+		if (request.stockId() == null) throw bad("Indique o stock a ajustar.");
+		String note = request.note() == null ? "" : request.note().trim();
+		if (note.length() > MAX_NOTE) throw bad("A nota deve ter no máximo " + MAX_NOTE + " caracteres.");
+		var stock = stocks.lockById(request.stockId())
+			.orElseThrow(() -> new ResourceNotFoundException("Stock não encontrado"));
+		BigDecimal current = stock.getQuantity();
 
-		entity.setType(stockMovement.getType());
-		;
-		entity.setStatus(stockMovement.getStatus());
-		entity.setQuantity(stockMovement.getQuantity());
-
-		return parseObject(stockMovementRepository.save(entity), StockMovementDTO.class);
+		var movement = new StockMovementDTO();
+		movement.setStockId(stock.getId());
+		movement.setReason(request.reason());
+		movement.setDescription(note.isEmpty() ? request.reason().label() : request.reason().label() + " — " + note);
+		if (request.reason() == AdjustmentReason.COUNT) {
+			QuantityRules.stock(request.countedQuantity());
+			BigDecimal difference = request.countedQuantity().subtract(current);
+			if (difference.signum() == 0) throw bad("A contagem é igual ao stock atual; não há nada a acertar.");
+			movement.setType(difference.signum() > 0 ? MovementType.ENTRY : MovementType.EXIT);
+			movement.setQuantity(difference.abs());
+		} else {
+			QuantityRules.positive(request.quantity());
+			if (request.quantity().compareTo(current) > 0)
+				throw new ResponseStatusException(HttpStatus.CONFLICT,
+					"Stock insuficiente. Disponível: " + current.stripTrailingZeros().toPlainString() + ".");
+			movement.setType(MovementType.EXIT);
+			movement.setQuantity(request.quantity());
+		}
+		return create(movement);
 	}
 
 	public StockMovementDTO findByStockId(Long id) {
@@ -144,6 +188,7 @@ public class StockMovementServices {
         var dtos = results.getContent().stream().map(entity -> {
             var dto = parseObject(entity, StockMovementDTO.class);
             dto.setDescription(entity.getDescription());
+            dto.setReason(entity.getReason());
             dto.setCreatedBy(entity.getCreatedBy());
             return dto;
         }).toList();

@@ -65,7 +65,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/**").access(new WebExpressionAuthorizationManager("!hasRole('ADMIN') and hasAnyRole('MANAGER', 'USER')"))
                         .requestMatchers(HttpMethod.POST, "/api/sale/v1/orders/*/complete", "/api/sale/v1/orders/*/cancel", "/api/sale/v1", "/api/client/v1", "/api/stock/v1", "/api/stockMovement/v1")
                             .access(new WebExpressionAuthorizationManager("!hasRole('ADMIN') and hasAnyRole('MANAGER', 'USER')"))
-                        .requestMatchers(HttpMethod.PUT, "/api/stock/v1", "/api/sale/v1/orders/*")
+                        .requestMatchers(HttpMethod.PUT, "/api/sale/v1/orders/*")
                             .access(new WebExpressionAuthorizationManager("!hasRole('ADMIN') and hasAnyRole('MANAGER', 'USER')"))
                         .requestMatchers("/api/**").access(new WebExpressionAuthorizationManager("!hasRole('ADMIN') and hasRole('MANAGER')"))
                         .anyRequest().denyAll())

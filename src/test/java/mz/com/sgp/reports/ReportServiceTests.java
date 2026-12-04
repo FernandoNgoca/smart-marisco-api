@@ -14,18 +14,19 @@ class ReportServiceTests {
         jdbc.execute("CREATE TABLE CLIENT(ID BIGINT, FIRST_NAME VARCHAR, LAST_NAME VARCHAR)");
         jdbc.execute("CREATE TABLE SALE(ID BIGINT, CLIENT_ID BIGINT, STATUS INT, SALE_STATUS VARCHAR, COMPLETED_DATE TIMESTAMP, CREATED_DATE TIMESTAMP, CREATED_BY VARCHAR, TOTAL_VALUE DECIMAL(12,2))");
         jdbc.execute("CREATE TABLE UNIT(ID BIGINT, SYMBOL VARCHAR)");
-        jdbc.execute("CREATE TABLE PRODUCT(ID BIGINT, UNIT_ID BIGINT, CODE VARCHAR, NAME VARCHAR, STATUS INT)");
+        jdbc.execute("CREATE TABLE PRODUCT(ID BIGINT, UNIT_ID BIGINT, CODE VARCHAR, NAME VARCHAR, STATUS INT, PRICE DECIMAL(12,2))");
         jdbc.execute("CREATE TABLE STOCK(ID BIGINT, PRODUCT_ID BIGINT, STATUS INT, QUANTITY DECIMAL(10,3))");
-        jdbc.execute("CREATE TABLE STOCK_MOVEMENT(ID BIGINT, STOCK_ID BIGINT, STATUS INT, CREATED_DATE TIMESTAMP, MOVEMENT_TYPE VARCHAR, QUANTITY DECIMAL(10,3), DESCRIPTION VARCHAR, CREATED_BY VARCHAR)");
+        jdbc.execute("CREATE TABLE STOCK_MOVEMENT(ID BIGINT, STOCK_ID BIGINT, STATUS INT, CREATED_DATE TIMESTAMP, MOVEMENT_TYPE VARCHAR, QUANTITY DECIMAL(10,3), DESCRIPTION VARCHAR, CREATED_BY VARCHAR, REASON VARCHAR)");
         jdbc.update("INSERT INTO CLIENT VALUES(1,'=SUM(A1:A9)','<Cliente>')");
         for (int i=1;i<=15;i++) jdbc.update("INSERT INTO SALE VALUES(?,1,1,'COMPLETED','2026-09-30 23:59:59','2026-08-01 12:00:00','seller',10)",i);
         jdbc.update("INSERT INTO SALE VALUES(16,NULL,1,'ORDERS',NULL,'2026-09-30 12:00:00','seller',500)");
         jdbc.update("INSERT INTO SALE VALUES(17,NULL,1,'COMPLETED','2026-10-01 00:00:00','2026-09-30 12:00:00','seller',500)");
         jdbc.update("INSERT INTO SALE VALUES(18,NULL,0,'COMPLETED','2026-09-30 12:00:00','2026-09-30 12:00:00','seller',500)");
         jdbc.update("INSERT INTO UNIT VALUES(1,'kg')");
-        jdbc.update("INSERT INTO PRODUCT VALUES(1,1,'P001','Camarão',1),(2,1,'P002','Peixe',1),(3,1,'P003','Inativo',0)");
+        jdbc.update("INSERT INTO PRODUCT VALUES(1,1,'P001','Camarão',1,400),(2,1,'P002','Peixe',1,100),(3,1,'P003','Inativo',0,50)");
         jdbc.update("INSERT INTO STOCK VALUES(1,1,1,3.500),(2,2,1,0),(3,3,1,2)");
-        jdbc.update("INSERT INTO STOCK_MOVEMENT VALUES(1,1,1,'2026-09-30 08:00:00','ENTRY',5,'Entrada manual','seller'),(2,1,1,'2026-09-30 09:00:00','EXIT',1.5,'Venda #1','seller')");
+        jdbc.update("INSERT INTO STOCK_MOVEMENT VALUES(1,1,1,'2026-09-30 08:00:00','ENTRY',5,'Entrada manual','seller',NULL),(2,1,1,'2026-09-30 09:00:00','EXIT',1.5,'Venda #1','seller',NULL),"
+            + "(3,1,1,'2026-09-30 10:00:00','EXIT',0.25,'Quebra de peso / descongelamento','manager','BREAKAGE'),(4,1,1,'2026-09-30 11:00:00','ENTRY',0.5,'Acerto de contagem','manager','COUNT')");
         return new ReportService(jdbc);
     }
     private ReportService.Report read(ReportService service, String type, String search, String filter, int page) {
@@ -46,7 +47,13 @@ class ReportServiceTests {
         check(read(service,"stock","","low",0).totalElements()==1);
         check(read(service,"stock","","empty",0).totalElements()==1);
         check(read(service,"stock","%","",0).totalElements()==0);
-        check(read(service,"movements","Camarão","EXIT",0).rows().get(0).get(4).toString().equals("-1.500"));
+        check(read(service,"movements","Camarão","EXIT",0).rows().get(0).get(4).toString().equals("-0.250"));
+        var adjustments=read(service,"movements","","ADJUST",0);
+        check(adjustments.totalElements()==2);
+        check(adjustments.period().endsWith("Quebras e ajustes"));
+        // Só a saída por quebra conta como perda: 0,25 kg × 400 MT. O acerto para cima não.
+        var losses=adjustments.metrics().stream().filter(m->m.label().startsWith("Perdas")).findFirst().orElseThrow();
+        check(losses.value().compareTo(new java.math.BigDecimal("100.00"))==0);
     }
     @Test void workbookStoresTextWithoutExecutingFormulas() throws Exception {
         var result=read(service(),"sales","","",0);

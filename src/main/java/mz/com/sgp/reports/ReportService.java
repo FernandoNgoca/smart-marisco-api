@@ -56,6 +56,7 @@ public class ReportService {
                 args.add(from.atStartOfDay()); args.add(to.plusDays(1).atStartOfDay());
                 if (!search.isEmpty()) { where += " AND (LOWER(p.NAME) LIKE ? ESCAPE '!' OR LOWER(p.CODE) LIKE ? ESCAPE '!')"; args.add(like); args.add(like); }
                 if (filter.equals("ENTRY") || filter.equals("EXIT")) { where += " AND m.MOVEMENT_TYPE=?"; args.add(filter); }
+                else if (filter.equals("ADJUST")) where += " AND m.REASON IS NOT NULL";
                 else if (!filter.isEmpty()) throw bad("Tipo de movimento inválido");
                 q = new Query("Movimentos de stock", "m.CREATED_DATE, p.CODE, p.NAME, CASE WHEN m.MOVEMENT_TYPE='ENTRY' THEN 'Entrada' ELSE 'Saída' END, CASE WHEN m.MOVEMENT_TYPE='ENTRY' THEN m.QUANTITY ELSE -m.QUANTITY END, COALESCE(u.SYMBOL,''), COALESCE(m.DESCRIPTION,'Não registada'), COALESCE(m.CREATED_BY,'Não registado')", where, "m.CREATED_DATE DESC, m.ID DESC", List.of(col("Data", "date"),col("Código", "text"),col("Produto", "text"),col("Tipo", "text"),col("Quantidade", "number"),col("Unidade", "text"),col("Origem / referência", "text"),col("Responsável", "text")), args);
             }
@@ -69,6 +70,12 @@ public class ReportService {
             BigDecimal revenue = jdbc.queryForObject("SELECT COALESCE(SUM(s.TOTAL_VALUE),0)" + q.from(), BigDecimal.class, args.toArray());
             metrics.add(new Metric("Faturação", revenue, "money"));
             metrics.add(new Metric("Valor médio por venda", count == 0 ? BigDecimal.ZERO : revenue.divide(BigDecimal.valueOf(count), 2, java.math.RoundingMode.HALF_UP), "money"));
+        }
+        if (type.equals("movements")) {
+            // Saídas por quebra, perda, consumo ou acerto, valorizadas ao preço de compra atual do produto.
+            BigDecimal losses = jdbc.queryForObject("SELECT COALESCE(SUM(m.QUANTITY*p.PRICE),0)" + q.from()
+                + " AND m.REASON IS NOT NULL AND m.MOVEMENT_TYPE='EXIT'", BigDecimal.class, args.toArray());
+            metrics.add(new Metric("Perdas (preço de compra)", losses.setScale(2, java.math.RoundingMode.HALF_UP), "money"));
         }
         if (type.equals("stock")) {
             for (String[] status : new String[][]{{"Esgotados", "s.QUANTITY<=0"}, {"Stock baixo", "s.QUANTITY>0 AND s.QUANTITY<=5"}}) {
@@ -90,7 +97,7 @@ public class ReportService {
         String period = type.equals("stock") ? "Posição atual · stock baixo: até 5 unidades de medida" : from + " a " + to;
         if (!search.isEmpty() && !type.equals("sales")) period += " · Produto: " + search;
         if (!seller.isEmpty() && type.equals("sales")) period += " · Registado por: " + seller;
-        if (!filter.isEmpty() && !type.equals("sales")) period += " · " + switch(filter) { case "low" -> "Stock baixo"; case "empty" -> "Esgotado"; case "ENTRY" -> "Entradas"; default -> "Saídas"; };
+        if (!filter.isEmpty() && !type.equals("sales")) period += " · " + switch(filter) { case "low" -> "Stock baixo"; case "empty" -> "Esgotado"; case "ENTRY" -> "Entradas"; case "ADJUST" -> "Quebras e ajustes"; default -> "Saídas"; };
         return new Report(q.title(), period, java.time.LocalDateTime.now().toString(), q.columns(), rows, count, metrics);
     }
 }
