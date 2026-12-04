@@ -19,7 +19,7 @@ public class DashboardOverviewService {
     public record Totals(long sales, BigDecimal revenue) {}
     public record Day(String name, long value, BigDecimal revenue) {}
     public record Pending(long count, BigDecimal value, Long oldestDays) {}
-    public record Product(Long id, String name, String unit, BigDecimal quantity) {}
+    public record Product(Long id, String name, String unit, BigDecimal quantity, BigDecimal minStock) {}
     public record TopProduct(String name, String unit, BigDecimal quantity, String image) {}
     /**
      * Margem do período. revenue e cost só contam vendas com custo registado (as antigas ficam em uncostedSales);
@@ -46,10 +46,10 @@ public class DashboardOverviewService {
             var oldest = rs.getTimestamp(3);
             return new Pending(rs.getLong(1), rs.getBigDecimal(2), oldest == null ? null : Math.max(0, ChronoUnit.DAYS.between(oldest.toLocalDateTime().toLocalDate(), now.toLocalDate())));
         });
-        String stock = " FROM PRODUCT p LEFT JOIN STOCK st ON st.PRODUCT_ID=p.ID AND st.STATUS=1 LEFT JOIN UNIT u ON u.ID=p.UNIT_ID WHERE p.STATUS=1 GROUP BY p.ID,p.NAME,u.SYMBOL HAVING COALESCE(SUM(st.QUANTITY),0)<=5";
+        String stock = " FROM PRODUCT p LEFT JOIN STOCK st ON st.PRODUCT_ID=p.ID AND st.STATUS=1 LEFT JOIN UNIT u ON u.ID=p.UNIT_ID WHERE p.STATUS=1 GROUP BY p.ID,p.NAME,u.SYMBOL,p.MIN_STOCK HAVING COALESCE(SUM(st.QUANTITY),0)<=" + mz.com.sgp.validation.QuantityRules.MIN_STOCK_SQL;
         long restockCount = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT p.ID" + stock + ") low_stock", Long.class);
-        var restock = jdbc.query("SELECT p.ID,p.NAME,COALESCE(u.SYMBOL,''),COALESCE(SUM(st.QUANTITY),0) quantity" + stock + " ORDER BY quantity,p.NAME,p.ID LIMIT 5",
-            (rs,i) -> new Product(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4)));
+        var restock = jdbc.query("SELECT p.ID,p.NAME,COALESCE(u.SYMBOL,''),COALESCE(SUM(st.QUANTITY),0) quantity," + mz.com.sgp.validation.QuantityRules.MIN_STOCK_SQL + stock + " ORDER BY quantity,p.NAME,p.ID LIMIT 5",
+            (rs,i) -> new Product(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getBigDecimal(5)));
         Map<LocalDate,Day> counts = new HashMap<>();
         jdbc.query("SELECT CAST(COALESCE(s.COMPLETED_DATE,s.CREATED_DATE) AS DATE),COUNT(*),COALESCE(SUM(s.TOTAL_VALUE),0)" + SALES + " GROUP BY CAST(COALESCE(s.COMPLETED_DATE,s.CREATED_DATE) AS DATE)",
             (org.springframework.jdbc.core.RowCallbackHandler) rs -> counts.put(rs.getDate(1).toLocalDate(),new Day(rs.getDate(1).toLocalDate().toString(),rs.getLong(2),rs.getBigDecimal(3))), start,end);

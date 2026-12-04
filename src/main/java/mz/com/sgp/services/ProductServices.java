@@ -1,5 +1,7 @@
 package mz.com.sgp.services;
 
+import mz.com.sgp.validation.QuantityRules;
+
 import static mz.com.sgp.mapper.ObjectMapper.parseListObjects;
 import static mz.com.sgp.mapper.ObjectMapper.parseObject;
 
@@ -78,6 +80,7 @@ public class ProductServices {
 	public ProductDTO create(ProductDTO product) {
 
 		logger.info("Criando produto!");
+		if (product.getMinStock() != null) QuantityRules.stock(product.getMinStock());
 
 		var entity = parseObject(product, ProductEntity.class);
 
@@ -112,6 +115,8 @@ public class ProductServices {
 		entity.setPrice(product.getPrice());
 		entity.setSalePrice(product.getSalePrice());
 		entity.setImage(product.getImage());
+		if (product.getMinStock() != null) QuantityRules.stock(product.getMinStock());
+		entity.setMinStock(product.getMinStock());
 
 		return parseObject(productRepository.save(entity), ProductDTO.class);
 	}

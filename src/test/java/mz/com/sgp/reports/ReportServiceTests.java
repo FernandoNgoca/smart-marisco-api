@@ -14,7 +14,7 @@ class ReportServiceTests {
         jdbc.execute("CREATE TABLE CLIENT(ID BIGINT, FIRST_NAME VARCHAR, LAST_NAME VARCHAR)");
         jdbc.execute("CREATE TABLE SALE(ID BIGINT, CLIENT_ID BIGINT, STATUS INT, SALE_STATUS VARCHAR, COMPLETED_DATE TIMESTAMP, CREATED_DATE TIMESTAMP, CREATED_BY VARCHAR, TOTAL_VALUE DECIMAL(12,2), PAYMENT_METHOD VARCHAR)");
         jdbc.execute("CREATE TABLE UNIT(ID BIGINT, SYMBOL VARCHAR)");
-        jdbc.execute("CREATE TABLE PRODUCT(ID BIGINT, UNIT_ID BIGINT, CODE VARCHAR, NAME VARCHAR, STATUS INT, PRICE DECIMAL(12,2), SALE_PRICE DECIMAL(12,2), SPECIES_ID BIGINT)");
+        jdbc.execute("CREATE TABLE PRODUCT(ID BIGINT, UNIT_ID BIGINT, CODE VARCHAR, NAME VARCHAR, STATUS INT, PRICE DECIMAL(12,2), SALE_PRICE DECIMAL(12,2), SPECIES_ID BIGINT, MIN_STOCK DECIMAL(10,3))");
         jdbc.execute("CREATE TABLE SPECIES(ID BIGINT, NAME VARCHAR)");
         jdbc.execute("CREATE TABLE SALE_ITEM(ID BIGINT, SALE_ID BIGINT, PRODUCT_ID BIGINT, STATUS INT, QUANTITY DECIMAL(10,3), UNIT_PRICE DECIMAL(19,2), UNIT_COST DECIMAL(19,2))");
         jdbc.execute("CREATE TABLE STOCK(ID BIGINT, PRODUCT_ID BIGINT, STATUS INT, QUANTITY DECIMAL(10,3))");
@@ -25,7 +25,7 @@ class ReportServiceTests {
         jdbc.update("INSERT INTO SALE VALUES(17,NULL,1,'COMPLETED','2026-10-01 00:00:00','2026-09-30 12:00:00','seller',500,NULL)");
         jdbc.update("INSERT INTO SALE VALUES(18,NULL,0,'COMPLETED','2026-09-30 12:00:00','2026-09-30 12:00:00','seller',500,NULL)");
         jdbc.update("INSERT INTO UNIT VALUES(1,'kg')");
-        jdbc.update("INSERT INTO PRODUCT VALUES(1,1,'P001','Camarão',1,400,600,1),(2,1,'P002','Peixe',1,100,150,2),(3,1,'P003','Inativo',0,50,80,2)");
+        jdbc.update("INSERT INTO PRODUCT VALUES(1,1,'P001','Camarão',1,400,600,1,NULL),(2,1,'P002','Peixe',1,100,150,2,NULL),(3,1,'P003','Inativo',0,50,80,2,NULL)");
         jdbc.update("INSERT INTO SPECIES VALUES(1,'Tigre'),(2,'Pargo')");
         // Vendas 1–14: 1 kg de camarão a 10 MT com custo 6. Venda 15 (antiga): 2 kg de peixe a 5 MT, sem custo guardado.
         for (int i=1;i<=14;i++) jdbc.update("INSERT INTO SALE_ITEM VALUES(?,?,1,1,1,10,6)",i,i);
@@ -99,12 +99,23 @@ class ReportServiceTests {
         // Só o camarão ativo tem stock: 3,5 kg × 400 = 1400 ao custo e × 600 = 2100 de venda.
         check(metrics.get("Valor ao custo").compareTo(new java.math.BigDecimal("1400.00"))==0);
         check(metrics.get("Valor de venda").compareTo(new java.math.BigDecimal("2100.00"))==0);
-        check(report.columns().get(6).label().equals("Valor ao custo (MT)"));
+        check(report.columns().get(7).label().equals("Valor ao custo (MT)"));
     }
     private java.util.Map<String,java.math.BigDecimal> metrics(ReportService.Report report) {
         var map=new java.util.HashMap<String,java.math.BigDecimal>();
         report.metrics().forEach(m->map.put(m.label(),m.value()));
         return map;
+    }
+    @Test void lowStockFollowsEachProductMinimum() {
+        var service=service();
+        check(read(service,"stock","","low",0).totalElements()==1);
+        // Com mínimo 3, os 3,5 kg de camarão deixam de ser stock baixo.
+        var jdbc=(org.springframework.jdbc.core.JdbcTemplate)org.springframework.test.util.ReflectionTestUtils.getField(service,"jdbc");
+        jdbc.update("UPDATE PRODUCT SET MIN_STOCK=3 WHERE ID=1");
+        var report=read(service,"stock","","low",0);
+        check(report.totalElements()==0);
+        var all=read(service,"stock","","",0);
+        check(all.rows().get(0).get(4).toString().equals("3.000") && all.rows().get(0).get(5).equals("Disponível"));
     }
     @Test void stockAndMovementsRespectFiltersAndUnits() {
         var service=service();

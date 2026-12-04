@@ -45,6 +45,14 @@ public class ProductEntity extends AuditableEntity {
 	@Column(name = "IMAGE", nullable = true)
 	private String image;
 
+	/** Stock mínimo de alerta na unidade do produto; NULL usa {@link mz.com.sgp.validation.QuantityRules#DEFAULT_MIN_STOCK}. */
+	@Column(name = "MIN_STOCK", precision = 10, scale = 3)
+	private BigDecimal minStock;
+
+	public BigDecimal getMinStock() { return minStock; }
+
+	public void setMinStock(BigDecimal minStock) { this.minStock = minStock; }
+
 	@OneToOne(fetch = FetchType.EAGER)
 	@JoinColumn(name = "UNIT_ID", insertable = false, updatable = false, nullable = false)
 	private UnitEntity unit;

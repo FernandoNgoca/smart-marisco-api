@@ -1,5 +1,7 @@
 package mz.com.sgp.reports;
 
+import mz.com.sgp.validation.QuantityRules;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
@@ -100,12 +102,12 @@ public class ReportService {
             case "stock" -> {
                 where = " FROM STOCK s JOIN PRODUCT p ON p.ID=s.PRODUCT_ID LEFT JOIN UNIT u ON u.ID=p.UNIT_ID WHERE s.STATUS=1 AND p.STATUS=1";
                 if (!search.isEmpty()) { where += " AND (LOWER(p.NAME) LIKE ? ESCAPE '!' OR LOWER(p.CODE) LIKE ? ESCAPE '!')"; args.add(like); args.add(like); }
-                if (filter.equals("low")) where += " AND s.QUANTITY>0 AND s.QUANTITY<=5";
+                if (filter.equals("low")) where += " AND s.QUANTITY>0 AND s.QUANTITY<=" + QuantityRules.MIN_STOCK_SQL;
                 else if (filter.equals("empty")) where += " AND s.QUANTITY<=0";
                 else if (!filter.isEmpty()) throw bad("Estado de stock inválido");
                 // Valores aos preços atuais do produto: é uma fotografia do stock de hoje.
-                q = new Query("Stock atual", "p.CODE, p.NAME, s.QUANTITY, COALESCE(u.SYMBOL,''), CASE WHEN s.QUANTITY<=0 THEN 'Esgotado' WHEN s.QUANTITY<=5 THEN 'Stock baixo' ELSE 'Disponível' END, p.PRICE, ROUND(s.QUANTITY*p.PRICE,2), ROUND(s.QUANTITY*p.SALE_PRICE,2)", where, "p.NAME, s.ID",
-                    List.of(col("Código", "text"), col("Produto", "text"), col("Quantidade", "number"), col("Unidade", "text"), col("Estado", "text"), col("Custo unit. (MT)", "money"), col("Valor ao custo (MT)", "money"), col("Valor de venda (MT)", "money")), args);
+                q = new Query("Stock atual", "p.CODE, p.NAME, s.QUANTITY, COALESCE(u.SYMBOL,''), " + QuantityRules.MIN_STOCK_SQL + ", CASE WHEN s.QUANTITY<=0 THEN 'Esgotado' WHEN s.QUANTITY<=" + QuantityRules.MIN_STOCK_SQL + " THEN 'Stock baixo' ELSE 'Disponível' END, p.PRICE, ROUND(s.QUANTITY*p.PRICE,2), ROUND(s.QUANTITY*p.SALE_PRICE,2)", where, "p.NAME, s.ID",
+                    List.of(col("Código", "text"), col("Produto", "text"), col("Quantidade", "number"), col("Unidade", "text"), col("Mínimo", "number"), col("Estado", "text"), col("Custo unit. (MT)", "money"), col("Valor ao custo (MT)", "money"), col("Valor de venda (MT)", "money")), args);
             }
             case "movements" -> {
                 where = " FROM STOCK_MOVEMENT m JOIN STOCK s ON s.ID=m.STOCK_ID JOIN PRODUCT p ON p.ID=s.PRODUCT_ID LEFT JOIN UNIT u ON u.ID=p.UNIT_ID WHERE m.STATUS=1 AND m.CREATED_DATE>=? AND m.CREATED_DATE<?";
@@ -160,7 +162,7 @@ public class ReportService {
                 (rs, i) -> new BigDecimal[]{rs.getBigDecimal(1), rs.getBigDecimal(2)}, args.toArray());
             metrics.add(new Metric("Valor ao custo", values[0].setScale(2, java.math.RoundingMode.HALF_UP), "money"));
             metrics.add(new Metric("Valor de venda", values[1].setScale(2, java.math.RoundingMode.HALF_UP), "money"));
-            for (String[] status : new String[][]{{"Esgotados", "s.QUANTITY<=0"}, {"Stock baixo", "s.QUANTITY>0 AND s.QUANTITY<=5"}}) {
+            for (String[] status : new String[][]{{"Esgotados", "s.QUANTITY<=0"}, {"Stock baixo", "s.QUANTITY>0 AND s.QUANTITY<=" + QuantityRules.MIN_STOCK_SQL}}) {
                 long value = jdbc.queryForObject("SELECT COUNT(*)" + q.from() + " AND " + status[1], Long.class, args.toArray());
                 metrics.add(new Metric(status[0], BigDecimal.valueOf(value), "number"));
             }
@@ -176,7 +178,7 @@ public class ReportService {
             }
             return row;
         }, pagedArgs.toArray());
-        String period = type.equals("stock") ? "Posição atual · stock baixo: até 5 unidades de medida" : from + " a " + to;
+        String period = type.equals("stock") ? "Posição atual · stock baixo: até ao mínimo de cada produto (" + QuantityRules.DEFAULT_MIN_STOCK + " se não definido)" : from + " a " + to;
         if (!search.isEmpty() && !type.equals("sales") && !type.equals("cash")) period += " · Produto: " + search;
         boolean salesLike = type.equals("sales") || type.equals("cash");
         if (!seller.isEmpty() && salesLike) period += " · Registado por: " + seller;
