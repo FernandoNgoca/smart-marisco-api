@@ -94,6 +94,8 @@ public class OrderLifecycleService {
         var lines = lines(id);
         if (lines.isEmpty()) throw error(HttpStatus.CONFLICT, "O pedido não tem artigos");
         pay(sale, payment);
+        // A margem usa o custo de quando o pedido é entregue e pago, não o de quando foi registado.
+        for (var line : lines) line.setUnitCost(products.findById(line.getProductId()).map(this::cost).orElse(line.getUnitCost()));
         if (!sale.getStockDeducted()) moveStock(lines, MovementType.EXIT, (sale.getOrderRecord() ? "Pedido #" : "Venda #") + sale.getId());
         sale.setStockDeducted(true);
         sale.setSaleStatus(SaleStatus.COMPLETED);
@@ -151,6 +153,7 @@ public class OrderLifecycleService {
             var line = new SaleItemEntity();
             line.setProductId(product.getId()); line.setProduct(product);
             line.setQuantity(input.getQuantity()); line.setUnitPrice(price.setScale(2, RoundingMode.HALF_UP));
+            line.setUnitCost(cost(product));
             result.add(line);
         }
         return result;
@@ -176,6 +179,9 @@ public class OrderLifecycleService {
             movement.setDescription(description);
             movements.create(movement);
         });
+    }
+    private BigDecimal cost(ProductEntity product) {
+        return product.getPrice() == null ? null : product.getPrice().setScale(2, RoundingMode.HALF_UP);
     }
     /**
      * Regista como foi pago; em numerário confirma que o valor entregue cobre o total e guarda o troco.

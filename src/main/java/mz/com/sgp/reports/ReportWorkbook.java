@@ -52,7 +52,7 @@ public final class ReportWorkbook {
         r++; // linha em branco
         for (var metric : report.metrics()) {
             r++;
-            rows.append(row(r, 0, cell(r, 0, metric.label(), LABEL) + cell(r, 1, metric.value(), "money".equals(metric.kind()) ? METRIC : NUMBER)));
+            rows.append(row(r, 0, cell(r, 0, metric.label(), LABEL) + cell(r, 1, "percent".equals(metric.kind()) ? metric.value().toPlainString().replace('.', ',') + "%" : metric.value(), "money".equals(metric.kind()) ? METRIC : NUMBER)));
         }
         r++; // linha em branco
         int header = ++r;

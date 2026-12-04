@@ -193,6 +193,20 @@ class OrderLifecycleTests {
         assertThat(done.getChangeGiven()).isEqualByComparingTo("0");
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
     }
+    @Test void saleLinesKeepTheCostOfWhenTheyWereSoldOrDelivered() {
+        var sale = sell("2", PaymentMethod.CARD, null, null);
+        product.setPrice(new BigDecimal("40")); em.flush();
+        var order = create("1");
+        assertThat(service.detail(order.getId()).getItems().get(0).getUnitCost()).isEqualByComparingTo("40");
+        // O preço de compra muda antes da entrega: a margem do pedido usa o custo da conclusão.
+        product.setPrice(new BigDecimal("55")); em.flush();
+        service.complete(order.getId(), order.getVersion(), CARD);
+        em.flush(); em.clear();
+        var cost = (BigDecimal) em.createQuery("select i.unitCost from SaleItemEntity i where i.saleId = :id").setParameter("id", order.getId()).getSingleResult();
+        assertThat(cost).isEqualByComparingTo("55");
+        var saleCost = (BigDecimal) em.createQuery("select i.unitCost from SaleItemEntity i where i.saleId = :id").setParameter("id", sale.getId()).getSingleResult();
+        assertThat(saleCost).isEqualByComparingTo("1");
+    }
     @Test void insufficientStockLeavesOrderPending() {
         var order = create("20");
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");

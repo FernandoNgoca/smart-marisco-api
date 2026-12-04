@@ -25,6 +25,9 @@ public class ReportService {
     private static final String PAYMENT_LABEL = "CASE s.PAYMENT_METHOD "
         + java.util.Arrays.stream(mz.com.sgp.model.PaymentMethod.values()).map(m -> "WHEN '" + m.name() + "' THEN '" + m.label() + "' ").reduce("", String::concat)
         + "ELSE '" + NO_PAYMENT + "' END";
+    /** Custo da venda a partir dos custos guardados nas linhas; NULL se alguma linha não tiver custo (vendas antigas). */
+    private static final String SALE_COST = "(SELECT CASE WHEN SUM(CASE WHEN i.UNIT_COST IS NULL THEN 1 ELSE 0 END)>0 THEN NULL"
+        + " ELSE ROUND(SUM(i.QUANTITY*i.UNIT_COST),2) END FROM SALE_ITEM i WHERE i.SALE_ID=s.ID AND i.STATUS=1)";
     /** Filtro por forma de pagamento; NONE são as vendas sem forma registada (anteriores a este registo). */
     private String paymentFilter(String filter, List<Object> args) {
         if (filter.isEmpty()) return "";
@@ -34,6 +37,21 @@ public class ReportService {
         return " AND s.PAYMENT_METHOD=?";
     }
     private ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
+
+    /**
+     * Margem bruta = faturação − custo, só sobre o que tem custo registado; o resto conta à parte.
+     * A consulta devolve: faturação com custo, custo e quantos registos não têm custo.
+     */
+    private void addMargin(List<Metric> metrics, String sql, List<Object> args, String missingLabel) {
+        var row = jdbc.queryForObject(sql, (rs, i) -> new Object[]{rs.getBigDecimal(1), rs.getBigDecimal(2), rs.getLong(3)}, args.toArray());
+        BigDecimal revenue = (BigDecimal) row[0];
+        BigDecimal gross = revenue.subtract((BigDecimal) row[1]).setScale(2, java.math.RoundingMode.HALF_UP);
+        metrics.add(new Metric("Margem bruta", gross, "money"));
+        metrics.add(new Metric("Margem %", revenue.signum() == 0 ? BigDecimal.ZERO
+            : gross.multiply(BigDecimal.valueOf(100)).divide(revenue, 1, java.math.RoundingMode.HALF_UP), "percent"));
+        long missing = (Long) row[2];
+        if (missing > 0) metrics.add(new Metric(missingLabel, BigDecimal.valueOf(missing), "number"));
+    }
 
     public Report read(String type, LocalDate from, LocalDate to, String search, String filter, String seller, int page, int size, boolean export) {
         if (page < 0 || size < 1 || size > (export ? 10000 : 100)) throw bad("Paginação inválida");
@@ -54,8 +72,8 @@ public class ReportService {
                 args.add(from.atStartOfDay()); args.add(to.plusDays(1).atStartOfDay());
                 if (!seller.isEmpty()) { where += " AND s.CREATED_BY=?"; args.add(seller); }
                 where += paymentFilter(filter, args);
-                q = new Query("Vendas", "s.ID, COALESCE(s.COMPLETED_DATE,s.CREATED_DATE), COALESCE(CONCAT(c.FIRST_NAME, ' ', COALESCE(c.LAST_NAME,'')), 'Consumidor final'), COALESCE(s.CREATED_BY,'Não registado'), " + PAYMENT_LABEL + ", s.TOTAL_VALUE", where,
-                    "COALESCE(s.COMPLETED_DATE,s.CREATED_DATE) DESC, s.ID DESC", List.of(col("Venda", "text"), col("Data de conclusão", "date"), col("Cliente", "text"), col("Registado por", "text"), col("Pagamento", "text"), col("Total (MT)", "money")), args);
+                q = new Query("Vendas", "s.ID, COALESCE(s.COMPLETED_DATE,s.CREATED_DATE), COALESCE(CONCAT(c.FIRST_NAME, ' ', COALESCE(c.LAST_NAME,'')), 'Consumidor final'), COALESCE(s.CREATED_BY,'Não registado'), " + PAYMENT_LABEL + ", s.TOTAL_VALUE, " + SALE_COST + ", s.TOTAL_VALUE-" + SALE_COST, where,
+                    "COALESCE(s.COMPLETED_DATE,s.CREATED_DATE) DESC, s.ID DESC", List.of(col("Venda", "text"), col("Data de conclusão", "date"), col("Cliente", "text"), col("Registado por", "text"), col("Pagamento", "text"), col("Total (MT)", "money"), col("Custo (MT)", "money"), col("Margem (MT)", "money")), args);
             }
             case "cash" -> {
                 // Fecho de caixa: vendas concluídas no período por forma de pagamento e por quem as registou.
@@ -67,13 +85,27 @@ public class ReportService {
                     where + " GROUP BY s.PAYMENT_METHOD, s.CREATED_BY", "SUM(s.TOTAL_VALUE) DESC, s.PAYMENT_METHOD, s.CREATED_BY",
                     List.of(col("Forma de pagamento", "text"), col("Registado por", "text"), col("Vendas", "number"), col("Total (MT)", "money")), args);
             }
+            case "products" -> {
+                // Vendas por produto, com os preços e custos guardados em cada linha; as quantidades nunca se somam entre produtos.
+                where = " FROM SALE_ITEM i JOIN SALE s ON s.ID=i.SALE_ID JOIN PRODUCT p ON p.ID=i.PRODUCT_ID LEFT JOIN SPECIES sp ON sp.ID=p.SPECIES_ID LEFT JOIN UNIT u ON u.ID=p.UNIT_ID"
+                    + " WHERE i.STATUS=1 AND s.STATUS=1 AND s.SALE_STATUS='COMPLETED' AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)>=? AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)<?";
+                args.add(from.atStartOfDay()); args.add(to.plusDays(1).atStartOfDay());
+                if (!search.isEmpty()) { where += " AND (LOWER(p.NAME) LIKE ? ESCAPE '!' OR LOWER(p.CODE) LIKE ? ESCAPE '!' OR LOWER(sp.NAME) LIKE ? ESCAPE '!')"; args.add(like); args.add(like); args.add(like); }
+                String revenue = "ROUND(SUM(i.QUANTITY*i.UNIT_PRICE),2)";
+                String cost = "CASE WHEN SUM(CASE WHEN i.UNIT_COST IS NULL THEN 1 ELSE 0 END)>0 THEN NULL ELSE ROUND(SUM(i.QUANTITY*i.UNIT_COST),2) END";
+                q = new Query("Vendas por produto", "p.CODE, p.NAME, COALESCE(sp.NAME,''), SUM(i.QUANTITY), COALESCE(u.SYMBOL,''), COUNT(DISTINCT s.ID), " + revenue + ", " + cost + ", " + revenue + "-(" + cost + ")",
+                    where + " GROUP BY p.ID, p.CODE, p.NAME, sp.NAME, u.SYMBOL", revenue + " DESC, p.NAME",
+                    List.of(col("Código", "text"), col("Produto", "text"), col("Espécie", "text"), col("Quantidade", "number"), col("Unidade", "text"), col("Vendas", "number"), col("Faturação (MT)", "money"), col("Custo (MT)", "money"), col("Margem (MT)", "money")), args);
+            }
             case "stock" -> {
                 where = " FROM STOCK s JOIN PRODUCT p ON p.ID=s.PRODUCT_ID LEFT JOIN UNIT u ON u.ID=p.UNIT_ID WHERE s.STATUS=1 AND p.STATUS=1";
                 if (!search.isEmpty()) { where += " AND (LOWER(p.NAME) LIKE ? ESCAPE '!' OR LOWER(p.CODE) LIKE ? ESCAPE '!')"; args.add(like); args.add(like); }
                 if (filter.equals("low")) where += " AND s.QUANTITY>0 AND s.QUANTITY<=5";
                 else if (filter.equals("empty")) where += " AND s.QUANTITY<=0";
                 else if (!filter.isEmpty()) throw bad("Estado de stock inválido");
-                q = new Query("Stock atual", "p.CODE, p.NAME, s.QUANTITY, COALESCE(u.SYMBOL,''), CASE WHEN s.QUANTITY<=0 THEN 'Esgotado' WHEN s.QUANTITY<=5 THEN 'Stock baixo' ELSE 'Disponível' END", where, "p.NAME, s.ID", List.of(col("Código", "text"), col("Produto", "text"), col("Quantidade", "number"), col("Unidade", "text"), col("Estado", "text")), args);
+                // Valores aos preços atuais do produto: é uma fotografia do stock de hoje.
+                q = new Query("Stock atual", "p.CODE, p.NAME, s.QUANTITY, COALESCE(u.SYMBOL,''), CASE WHEN s.QUANTITY<=0 THEN 'Esgotado' WHEN s.QUANTITY<=5 THEN 'Stock baixo' ELSE 'Disponível' END, p.PRICE, ROUND(s.QUANTITY*p.PRICE,2), ROUND(s.QUANTITY*p.SALE_PRICE,2)", where, "p.NAME, s.ID",
+                    List.of(col("Código", "text"), col("Produto", "text"), col("Quantidade", "number"), col("Unidade", "text"), col("Estado", "text"), col("Custo unit. (MT)", "money"), col("Valor ao custo (MT)", "money"), col("Valor de venda (MT)", "money")), args);
             }
             case "movements" -> {
                 where = " FROM STOCK_MOVEMENT m JOIN STOCK s ON s.ID=m.STOCK_ID JOIN PRODUCT p ON p.ID=s.PRODUCT_ID LEFT JOIN UNIT u ON u.ID=p.UNIT_ID WHERE m.STATUS=1 AND m.CREATED_DATE>=? AND m.CREATED_DATE<?";
@@ -86,7 +118,7 @@ public class ReportService {
             }
             default -> throw bad("Relatório inválido");
         }
-        long count = type.equals("cash")
+        long count = q.from().contains(" GROUP BY ")
             ? jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1" + q.from() + ") grouped", Long.class, args.toArray())
             : jdbc.queryForObject("SELECT COUNT(*)" + q.from(), Long.class, args.toArray());
         if (export && count > 10000) throw bad("O relatório ultrapassa 10 000 linhas. Reduza os filtros para exportar ou imprimir.");
@@ -101,11 +133,21 @@ public class ReportService {
             for (var method : mz.com.sgp.model.PaymentMethod.values())
                 metrics.add(new Metric(method.label(), byMethod.getOrDefault(method.name(), BigDecimal.ZERO), "money"));
             if (byMethod.containsKey("NONE")) metrics.add(new Metric(NO_PAYMENT, byMethod.get("NONE"), "money"));
-        } else metrics.add(new Metric(type.equals("sales") ? "Vendas concluídas" : "Registos", BigDecimal.valueOf(count), "number"));
+        } else metrics.add(new Metric(type.equals("sales") ? "Vendas concluídas" : type.equals("products") ? "Produtos vendidos" : "Registos", BigDecimal.valueOf(count), "number"));
         if (type.equals("sales")) {
             BigDecimal revenue = jdbc.queryForObject("SELECT COALESCE(SUM(s.TOTAL_VALUE),0)" + q.from(), BigDecimal.class, args.toArray());
             metrics.add(new Metric("Faturação", revenue, "money"));
             metrics.add(new Metric("Valor médio por venda", count == 0 ? BigDecimal.ZERO : revenue.divide(BigDecimal.valueOf(count), 2, java.math.RoundingMode.HALF_UP), "money"));
+            addMargin(metrics, "SELECT COALESCE(SUM(CASE WHEN " + SALE_COST + " IS NULL THEN 0 ELSE s.TOTAL_VALUE END),0), COALESCE(SUM(" + SALE_COST + "),0),"
+                + " COALESCE(SUM(CASE WHEN " + SALE_COST + " IS NULL THEN 1 ELSE 0 END),0)" + q.from(), args, "Vendas sem custo registado");
+        }
+        if (type.equals("products")) {
+            // Totais por linha de venda; as linhas sem custo (vendas antigas) ficam fora da margem.
+            String lines = q.from().substring(0, q.from().indexOf(" GROUP BY"));
+            BigDecimal revenue = jdbc.queryForObject("SELECT COALESCE(SUM(i.QUANTITY*i.UNIT_PRICE),0)" + lines, BigDecimal.class, args.toArray());
+            metrics.add(new Metric("Faturação", revenue.setScale(2, java.math.RoundingMode.HALF_UP), "money"));
+            addMargin(metrics, "SELECT COALESCE(SUM(CASE WHEN i.UNIT_COST IS NULL THEN 0 ELSE i.QUANTITY*i.UNIT_PRICE END),0), COALESCE(SUM(i.QUANTITY*i.UNIT_COST),0),"
+                + " COALESCE(SUM(CASE WHEN i.UNIT_COST IS NULL THEN 1 ELSE 0 END),0)" + lines, args, "Linhas sem custo registado");
         }
         if (type.equals("movements")) {
             // Saídas por quebra, perda, consumo ou acerto, valorizadas ao preço de compra atual do produto.
@@ -114,6 +156,10 @@ public class ReportService {
             metrics.add(new Metric("Perdas (preço de compra)", losses.setScale(2, java.math.RoundingMode.HALF_UP), "money"));
         }
         if (type.equals("stock")) {
+            var values = jdbc.queryForObject("SELECT COALESCE(SUM(s.QUANTITY*p.PRICE),0), COALESCE(SUM(s.QUANTITY*p.SALE_PRICE),0)" + q.from(),
+                (rs, i) -> new BigDecimal[]{rs.getBigDecimal(1), rs.getBigDecimal(2)}, args.toArray());
+            metrics.add(new Metric("Valor ao custo", values[0].setScale(2, java.math.RoundingMode.HALF_UP), "money"));
+            metrics.add(new Metric("Valor de venda", values[1].setScale(2, java.math.RoundingMode.HALF_UP), "money"));
             for (String[] status : new String[][]{{"Esgotados", "s.QUANTITY<=0"}, {"Stock baixo", "s.QUANTITY>0 AND s.QUANTITY<=5"}}) {
                 long value = jdbc.queryForObject("SELECT COUNT(*)" + q.from() + " AND " + status[1], Long.class, args.toArray());
                 metrics.add(new Metric(status[0], BigDecimal.valueOf(value), "number"));
