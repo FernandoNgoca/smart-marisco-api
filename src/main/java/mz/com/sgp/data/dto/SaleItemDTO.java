@@ -28,6 +28,10 @@ public class SaleItemDTO extends AuditableDTO<SaleItemDTO> {
     private BigDecimal unitPrice;
     public BigDecimal getUnitPrice() { return unitPrice; }
     public void setUnitPrice(BigDecimal value) { unitPrice = value; }
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private BigDecimal unitCost;
+    public BigDecimal getUnitCost() { return unitCost; }
+    public void setUnitCost(BigDecimal value) { unitCost = value; }
 
 	public Long getProductId() {
 		return productId;

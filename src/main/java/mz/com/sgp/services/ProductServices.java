@@ -1,5 +1,7 @@
 package mz.com.sgp.services;
 
+import mz.com.sgp.validation.QuantityRules;
+
 import static mz.com.sgp.mapper.ObjectMapper.parseListObjects;
 import static mz.com.sgp.mapper.ObjectMapper.parseObject;
 
@@ -44,6 +46,9 @@ public class ProductServices {
     @Autowired
     private StockRepository stockRepository;
 
+    @Autowired
+    private AuditService audit;
+
 	@Autowired
 	PagedResourcesAssembler<ProductDTO> assembler;
 
@@ -78,6 +83,7 @@ public class ProductServices {
 	public ProductDTO create(ProductDTO product) {
 
 		logger.info("Criando produto!");
+		if (product.getMinStock() != null) QuantityRules.stock(product.getMinStock());
 
 		var entity = parseObject(product, ProductEntity.class);
 
@@ -106,14 +112,29 @@ public class ProductServices {
 		ProductEntity entity = productRepository.findById(product.getId())
 				.orElseThrow(() -> new ResourceNotFoundException("Não encontrado prodotp!"));
 
+		// Guarda o histórico de preços: compra e venda, antes → depois.
+		var changes = new java.util.ArrayList<String>();
+		if (!sameAmount(entity.getPrice(), product.getPrice()))
+			changes.add("compra " + AuditService.money(entity.getPrice()) + " → " + AuditService.money(product.getPrice()));
+		if (!sameAmount(entity.getSalePrice(), product.getSalePrice()))
+			changes.add("venda " + AuditService.money(entity.getSalePrice()) + " → " + AuditService.money(product.getSalePrice()));
+		if (!changes.isEmpty())
+			audit.record(mz.com.sgp.model.AuditAction.PRODUCT_PRICE, "PRODUCT", entity.getId(), entity.getName() + ": " + String.join("; ", changes));
+
 		entity.setName(product.getName());
 		entity.setDescription(product.getDescription());
 		entity.setSpeciesId(product.getSpeciesId());
 		entity.setPrice(product.getPrice());
 		entity.setSalePrice(product.getSalePrice());
 		entity.setImage(product.getImage());
+		if (product.getMinStock() != null) QuantityRules.stock(product.getMinStock());
+		entity.setMinStock(product.getMinStock());
 
 		return parseObject(productRepository.save(entity), ProductDTO.class);
+	}
+
+	private static boolean sameAmount(java.math.BigDecimal a, java.math.BigDecimal b) {
+		return a == null ? b == null : b != null && a.compareTo(b) == 0;
 	}
 
 	@Transactional
@@ -128,6 +149,7 @@ public class ProductServices {
         }
 
 		entity.setStatus(EntityState.INACTIVE);
+        audit.record(mz.com.sgp.model.AuditAction.PRODUCT_DISABLED, "PRODUCT", id, "Produto " + entity.getName() + " desativado");
 
 		productRepository.save(entity);
 

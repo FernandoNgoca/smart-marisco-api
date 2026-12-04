@@ -39,6 +39,14 @@ public class StockMovementEntity extends AuditableEntity {
 	@Column(name = "DESCRIPTION", length = 255)
 	private String description;
 
+	@Enumerated(EnumType.STRING)
+	@Column(name = "REASON", length = 30)
+	private AdjustmentReason reason;
+
+	public AdjustmentReason getReason() { return reason; }
+
+	public void setReason(AdjustmentReason reason) { this.reason = reason; }
+
 	public StockMovementEntity() {
 		super();
 	}

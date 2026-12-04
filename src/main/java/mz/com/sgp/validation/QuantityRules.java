@@ -6,6 +6,10 @@ import mz.com.sgp.exception.InvalidQuantityException;
 /** Limites das colunas QUANTITY DECIMAL(10,3) nas migrações V5 e V6. */
 public final class QuantityRules {
     public static final BigDecimal MAX = new BigDecimal("9999999.999");
+    /** Stock mínimo de alerta dos produtos que não definem o seu. */
+    public static final BigDecimal DEFAULT_MIN_STOCK = new BigDecimal("5");
+    /** O mesmo valor para as consultas SQL: o mínimo do produto ou o valor por omissão. */
+    public static final String MIN_STOCK_SQL = "COALESCE(p.MIN_STOCK," + DEFAULT_MIN_STOCK + ")";
     private QuantityRules() {}
 
     public static void stock(BigDecimal value) {

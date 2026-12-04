@@ -28,6 +28,8 @@ import org.hamcrest.Matchers;
 @ActiveProfiles("test")
 @Transactional
 class OrderLifecycleTests {
+    @org.springframework.beans.factory.annotation.Autowired AuditService auditService;
+    @org.springframework.beans.factory.annotation.Autowired ProductServices productServices;
     @Autowired MockMvc mvc;
     @Autowired EntityManager em;
     @Autowired OrderLifecycleService service;
@@ -45,7 +47,18 @@ class OrderLifecycleTests {
         product = new ProductEntity(); product.setName("Camarão"); product.setDescription("Teste"); product.setCode("test-order");
         product.setPrice(BigDecimal.ONE); product.setSalePrice(new BigDecimal("100.00")); product.setSpeciesId(species.getId()); product.setUnitId(unit.getId()); em.persist(product);
         client = new ClientEntity(); client.setFirstName("Cliente"); client.setPhoneNumber("840000000"); client.setType(ClientType.values()[0]); em.persist(client);
-        stock = new StockEntity(); stock.setProductId(product.getId()); stock.setQuantity(new BigDecimal("10")); em.persist(stock); em.flush();
+        stock = new StockEntity(); stock.setProductId(product.getId()); stock.setQuantity(new BigDecimal("10")); em.persist(stock);
+        // As formas de pagamento vêm da migração V16; nos testes o esquema é gerado, por isso cria-se aqui.
+        method("CASH", "Numerário", true, ReferenceMode.NONE);
+        method("MPESA", "M-Pesa", false, ReferenceMode.OPTIONAL);
+        method("CARD", "Cartão / POS", false, ReferenceMode.OPTIONAL);
+        method("TRANSFER", "Transferência", false, ReferenceMode.REQUIRED);
+        em.flush();
+    }
+    PaymentMethodEntity method(String code, String name, boolean change, ReferenceMode reference) {
+        var method = new PaymentMethodEntity(); method.setCode(code); method.setName(name);
+        method.setRequiresChange(change); method.setReferenceMode(reference); em.persist(method);
+        return method;
     }
     @Test
     @WithMockUser(roles = "MANAGER")
@@ -87,7 +100,7 @@ class OrderLifecycleTests {
     void historyFiltersByStatusSaleNumberAndDate() throws Exception {
         var pending = create("2");
         var done = create("3");
-        service.complete(done.getId(), done.getVersion());
+        service.complete(done.getId(), done.getVersion(), CARD);
         em.flush();
         var today = java.time.LocalDate.now();
 
@@ -132,6 +145,7 @@ class OrderLifecycleTests {
         assertThat(em.find(ClientEntity.class, client.getId()).getStatus()).isEqualTo(EntityState.INACTIVE);
     }
 
+    static final PaymentDTO CARD = new PaymentDTO("CARD", null, null);
     SaleDTO create(String quantity) {
         var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.ORDERS); sale.setClientId(client.getId()); sale.setTotalValue(BigDecimal.ONE);
         var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity)); line.setUnitPrice(BigDecimal.ONE);
@@ -145,19 +159,148 @@ class OrderLifecycleTests {
         product.setSalePrice(new BigDecimal("200")); em.flush();
         var detail = service.detail(order.getId());
         assertThat(detail.getItems().get(0).getUnitPrice()).isEqualByComparingTo("100");
-        var completed = service.complete(order.getId(), order.getVersion());
+        var completed = service.complete(order.getId(), order.getVersion(), CARD);
         assertThat(completed.getSaleStatus()).isEqualTo(SaleStatus.COMPLETED);
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
-        service.complete(order.getId(), order.getVersion());
+        service.complete(order.getId(), order.getVersion(), CARD);
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
         assertThat(movements.count()).isEqualTo(1);
+    }
+    SaleDTO sell(String quantity, String method, String reference, String received) {
+        var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.COMPLETED);
+        sale.setPaymentMethod(method); sale.setPaymentReference(reference);
+        sale.setAmountReceived(received == null ? null : new BigDecimal(received));
+        var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity));
+        return service.create(sale, List.of(line));
+    }
+    @Test void directSaleRecordsPaymentAndChange() {
+        var cash = sell("2", "CASH", "ignorada", "500");
+        assertThat(cash.getTotalValue()).isEqualByComparingTo("200");
+        assertThat(cash.getAmountReceived()).isEqualByComparingTo("500");
+        assertThat(cash.getChangeGiven()).isEqualByComparingTo("300");
+        assertThat(cash.getPaymentReference()).isNull();
+        var mpesa = sell("1", "MPESA", "  QWE123  ", "999");
+        assertThat(mpesa.getPaymentMethod()).isEqualTo("MPESA");
+        assertThat(mpesa.getPaymentReference()).isEqualTo("QWE123");
+        assertThat(mpesa.getAmountReceived()).isNull();
+        assertThat(mpesa.getChangeGiven()).isNull();
+        assertThat(stock.getQuantity()).isEqualByComparingTo("7");
+    }
+    @Test void directSaleWithoutValidPaymentMovesNothing() {
+        assertThatThrownBy(() -> sell("1", null, null, null)).hasMessageContaining("forma de pagamento");
+        assertThatThrownBy(() -> sell("2", "CASH", null, null)).hasMessageContaining("valor entregue");
+        assertThatThrownBy(() -> sell("2", "CASH", null, "199.99")).hasMessageContaining("menor que o total");
+        assertThatThrownBy(() -> sell("2", "CASH", null, "200.001")).hasMessageContaining("2 casas decimais");
+        assertThatThrownBy(() -> sell("1", "TRANSFER", "x".repeat(61), null)).hasMessageContaining("60 caracteres");
+        assertThatThrownBy(() -> sell("1", "TRANSFER", "  ", null)).hasMessageContaining("referência do pagamento por Transferência");
+        assertThatThrownBy(() -> sell("1", "BITCOIN", null, null)).hasMessageContaining("inválida ou desativada");
+        var mpesa = em.createQuery("select m from PaymentMethodEntity m where m.code='MPESA'", PaymentMethodEntity.class).getSingleResult();
+        mpesa.setStatus(mz.com.sgp.config.audit.entity.EntityState.INACTIVE); em.flush();
+        assertThatThrownBy(() -> sell("1", "MPESA", null, null)).hasMessageContaining("inválida ou desativada");
+        assertThat(stock.getQuantity()).isEqualByComparingTo("10");
+        assertThat(movements.count()).isZero();
+    }
+    @Test void completingOrderRequiresPayment() {
+        var order = create("3");
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), null)).hasMessageContaining("forma de pagamento");
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), new PaymentDTO("CASH", null, new BigDecimal("299"))))
+            .hasMessageContaining("menor que o total");
+        assertThat(sales.findById(order.getId()).orElseThrow().getSaleStatus()).isEqualTo(SaleStatus.ORDERS);
+        assertThat(stock.getQuantity()).isEqualByComparingTo("10");
+        var done = service.complete(order.getId(), order.getVersion(), new PaymentDTO("CASH", null, new BigDecimal("300")));
+        assertThat(done.getChangeGiven()).isEqualByComparingTo("0");
+        assertThat(stock.getQuantity()).isEqualByComparingTo("7");
+    }
+    @Test void saleLinesKeepTheCostOfWhenTheyWereSoldOrDelivered() {
+        var sale = sell("2", "CARD", null, null);
+        product.setPrice(new BigDecimal("40")); em.flush();
+        var order = create("1");
+        assertThat(service.detail(order.getId()).getItems().get(0).getUnitCost()).isEqualByComparingTo("40");
+        // O preço de compra muda antes da entrega: a margem do pedido usa o custo da conclusão.
+        product.setPrice(new BigDecimal("55")); em.flush();
+        service.complete(order.getId(), order.getVersion(), CARD);
+        em.flush(); em.clear();
+        var cost = (BigDecimal) em.createQuery("select i.unitCost from SaleItemEntity i where i.saleId = :id").setParameter("id", order.getId()).getSingleResult();
+        assertThat(cost).isEqualByComparingTo("55");
+        var saleCost = (BigDecimal) em.createQuery("select i.unitCost from SaleItemEntity i where i.saleId = :id").setParameter("id", sale.getId()).getSingleResult();
+        assertThat(saleCost).isEqualByComparingTo("1");
+    }
+    SaleDTO discounted(String quantity, String type, String value, String reason, String received, String role) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+            new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("ngoca", null,
+                java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(role))));
+        try {
+            var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.COMPLETED); sale.setPaymentMethod("CASH");
+            sale.setAmountReceived(new BigDecimal(received));
+            sale.setDiscountType(type); sale.setDiscountValue(value == null ? null : new BigDecimal(value)); sale.setDiscountReason(reason);
+            var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity));
+            return service.create(sale, List.of(line));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+    @Test void managerDiscountReducesTotalChangeAndIsLogged() {
+        // 2 kg a 100 = 200; 10% de desconto deixa 180, e com 200 entregues o troco é 20.
+        var sale = discounted("2", "PERCENT", "10", "  Cliente habitual ", "200", "ROLE_MANAGER");
+        assertThat(sale.getSubtotalValue()).isEqualByComparingTo("200");
+        assertThat(sale.getDiscountAmount()).isEqualByComparingTo("20");
+        assertThat(sale.getTotalValue()).isEqualByComparingTo("180");
+        assertThat(sale.getChangeGiven()).isEqualByComparingTo("20");
+        assertThat(sale.getDiscountReason()).isEqualTo("Cliente habitual");
+        assertThat(auditService.forEntity("SALE", sale.getId()).get(0).summary())
+            .isEqualTo("Venda #" + sale.getId() + ": desconto de 20,00 MT sobre 200,00 MT · Cliente habitual");
+        var amount = discounted("1", "AMOUNT", "15.5", "Produto com defeito", "100", "ROLE_MANAGER");
+        assertThat(amount.getTotalValue()).isEqualByComparingTo("84.50");
+    }
+    @Test void discountsAreLimitedAndOnlyForManagers() {
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "10", "Cliente habitual", "200", "ROLE_USER")).hasMessageContaining("Só o Gerente");
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "21", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("20%");
+        assertThatThrownBy(() -> discounted("2", "AMOUNT", "40.01", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("20%");
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "10", "  ", "200", "ROLE_MANAGER")).hasMessageContaining("motivo");
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "0", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("maior que zero");
+        assertThatThrownBy(() -> discounted("2", "OUTRO", "5", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("Tipo de desconto");
+        // Com desconto de 10% o total é 180: 179 entregues não chega.
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "10", "Cliente habitual", "179", "ROLE_MANAGER")).hasMessageContaining("menor que o total");
+        assertThat(stock.getQuantity()).isEqualByComparingTo("10");
+        var order = new SaleDTO(); order.setSaleStatus(SaleStatus.ORDERS); order.setClientId(client.getId());
+        order.setDiscountType("PERCENT"); order.setDiscountValue(BigDecimal.TEN); order.setDiscountReason("Teste");
+        var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(BigDecimal.ONE);
+        assertThatThrownBy(() -> service.create(order, List.of(line))).hasMessageContaining("só a vendas diretas");
     }
     @Test void insufficientStockLeavesOrderPending() {
         var order = create("20");
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
-        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion())).isInstanceOf(ResponseStatusException.class).hasMessageContaining("Stock insuficiente");
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), CARD)).isInstanceOf(ResponseStatusException.class).hasMessageContaining("Stock insuficiente");
         assertThat(sales.findById(order.getId()).orElseThrow().getSaleStatus()).isEqualTo(SaleStatus.ORDERS);
         assertThat(movements.count()).isZero();
+    }
+    @Test void completingAndCancellingOrdersIsLoggedWithWhoDidIt() {
+        var done = create("1");
+        var canceled = create("2");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+            new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                org.springframework.security.core.userdetails.User.withUsername("ngoca").password("x").roles("MANAGER").build(), null, java.util.List.of()));
+        try {
+            service.complete(done.getId(), done.getVersion(), new PaymentDTO("MPESA", null, null));
+            service.cancel(canceled.getId(), canceled.getVersion());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        var completedLog = auditService.forEntity("SALE", done.getId());
+        assertThat(completedLog).hasSize(1);
+        assertThat(completedLog.get(0).summary()).isEqualTo("Pedido #" + done.getId() + " concluído · 100,00 MT · M-Pesa");
+        assertThat(completedLog.get(0).user()).isEqualTo("ngoca");
+        assertThat(auditService.forEntity("SALE", canceled.getId()).get(0).actionLabel()).isEqualTo("Pedido cancelado");
+    }
+    @Test void priceChangesKeepAHistory() {
+        var dto = productServices.findById(product.getId());
+        dto.setSalePrice(new BigDecimal("120")); dto.setPrice(BigDecimal.ONE);
+        productServices.update(dto);
+        dto.setName("Camarão");
+        productServices.update(dto);
+        var history = auditService.forEntity("PRODUCT", product.getId());
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).summary()).endsWith(": venda 100,00 MT → 120,00 MT");
     }
     @Test void cancellationDoesNotChangeStockAndCannotBeCompleted() {
         var order = create("2");
@@ -165,7 +308,7 @@ class OrderLifecycleTests {
         service.cancel(order.getId(), order.getVersion());
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
         assertThat(movements.count()).isZero();
-        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion())).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), CARD)).isInstanceOf(ResponseStatusException.class);
     }
     @Test void editingKeepsAgreedPriceAndRejectsStaleVersion() {
         var order = create("2"); var request = service.detail(order.getId());
@@ -192,7 +335,7 @@ class OrderLifecycleTests {
         var order = create("20");
         mvc.perform(MockMvcRequestBuilders.post("/api/sale/v1/orders/" + order.getId() + "/complete")
             .with(SecurityMockMvcRequestPostProcessors.user("seller").roles("USER"))
-            .contentType("application/json").content("{\"version\":" + order.getVersion() + "}"))
+            .contentType("application/json").content("{\"version\":" + order.getVersion() + ",\"paymentMethod\":\"MPESA\"}"))
             .andExpect(MockMvcResultMatchers.status().isConflict())
             .andExpect(MockMvcResultMatchers.jsonPath("$.detail").value(Matchers.containsString("Stock insuficiente")));
     }
@@ -238,7 +381,7 @@ class OrderLifecycleTests {
 
     @Test void completedOrderRecordsMovementReference() {
         var order = create("1");
-        service.complete(order.getId(), order.getVersion());
+        service.complete(order.getId(), order.getVersion(), CARD);
         em.flush();
         var history = historyService.history(product.getId(), 0, 5, null, null, null);
         assertThat(history.items()).hasSize(1);
