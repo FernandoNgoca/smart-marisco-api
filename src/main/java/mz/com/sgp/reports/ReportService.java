@@ -73,8 +73,8 @@ public class ReportService {
                 args.add(from.atStartOfDay()); args.add(to.plusDays(1).atStartOfDay());
                 if (!seller.isEmpty()) { where += " AND s.CREATED_BY=?"; args.add(seller); }
                 where += paymentFilter(filter, args);
-                q = new Query("Vendas", "s.ID, COALESCE(s.COMPLETED_DATE,s.CREATED_DATE), COALESCE(CONCAT(c.FIRST_NAME, ' ', COALESCE(c.LAST_NAME,'')), 'Consumidor final'), COALESCE(s.CREATED_BY,'Não registado'), " + PAYMENT_LABEL + ", s.TOTAL_VALUE, " + SALE_COST + ", s.TOTAL_VALUE-" + SALE_COST, where,
-                    "COALESCE(s.COMPLETED_DATE,s.CREATED_DATE) DESC, s.ID DESC", List.of(col("Venda", "text"), col("Data de conclusão", "date"), col("Cliente", "text"), col("Registado por", "text"), col("Pagamento", "text"), col("Total (MT)", "money"), col("Custo (MT)", "money"), col("Margem (MT)", "money")), args);
+                q = new Query("Vendas", "s.ID, COALESCE(s.COMPLETED_DATE,s.CREATED_DATE), COALESCE(CONCAT(c.FIRST_NAME, ' ', COALESCE(c.LAST_NAME,'')), 'Consumidor final'), COALESCE(s.CREATED_BY,'Não registado'), " + PAYMENT_LABEL + ", s.DISCOUNT_AMOUNT, s.TOTAL_VALUE, " + SALE_COST + ", s.TOTAL_VALUE-" + SALE_COST, where,
+                    "COALESCE(s.COMPLETED_DATE,s.CREATED_DATE) DESC, s.ID DESC", List.of(col("Venda", "text"), col("Data de conclusão", "date"), col("Cliente", "text"), col("Registado por", "text"), col("Pagamento", "text"), col("Desconto (MT)", "money"), col("Total (MT)", "money"), col("Custo (MT)", "money"), col("Margem (MT)", "money")), args);
             }
             case "cash" -> {
                 // Fecho de caixa: vendas concluídas no período por forma de pagamento e por quem as registou.
@@ -142,6 +142,8 @@ public class ReportService {
         if (type.equals("sales")) {
             BigDecimal revenue = jdbc.queryForObject("SELECT COALESCE(SUM(s.TOTAL_VALUE),0)" + q.from(), BigDecimal.class, args.toArray());
             metrics.add(new Metric("Faturação", revenue, "money"));
+            BigDecimal discounts = jdbc.queryForObject("SELECT COALESCE(SUM(s.DISCOUNT_AMOUNT),0)" + q.from(), BigDecimal.class, args.toArray());
+            if (discounts.signum() > 0) metrics.add(new Metric("Descontos", discounts, "money"));
             metrics.add(new Metric("Valor médio por venda", count == 0 ? BigDecimal.ZERO : revenue.divide(BigDecimal.valueOf(count), 2, java.math.RoundingMode.HALF_UP), "money"));
             addMargin(metrics, "SELECT COALESCE(SUM(CASE WHEN " + SALE_COST + " IS NULL THEN 0 ELSE s.TOTAL_VALUE END),0), COALESCE(SUM(" + SALE_COST + "),0),"
                 + " COALESCE(SUM(CASE WHEN " + SALE_COST + " IS NULL THEN 1 ELSE 0 END),0)" + q.from(), args, "Vendas sem custo registado");

@@ -12,7 +12,7 @@ class ReportServiceTests {
     private ReportService service() {
         var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
         jdbc.execute("CREATE TABLE CLIENT(ID BIGINT, FIRST_NAME VARCHAR, LAST_NAME VARCHAR)");
-        jdbc.execute("CREATE TABLE SALE(ID BIGINT, CLIENT_ID BIGINT, STATUS INT, SALE_STATUS VARCHAR, COMPLETED_DATE TIMESTAMP, CREATED_DATE TIMESTAMP, CREATED_BY VARCHAR, TOTAL_VALUE DECIMAL(12,2), PAYMENT_METHOD VARCHAR)");
+        jdbc.execute("CREATE TABLE SALE(ID BIGINT, CLIENT_ID BIGINT, STATUS INT, SALE_STATUS VARCHAR, COMPLETED_DATE TIMESTAMP, CREATED_DATE TIMESTAMP, CREATED_BY VARCHAR, TOTAL_VALUE DECIMAL(12,2), PAYMENT_METHOD VARCHAR, DISCOUNT_AMOUNT DECIMAL(19,2))");
         jdbc.execute("CREATE TABLE UNIT(ID BIGINT, SYMBOL VARCHAR)");
         jdbc.execute("CREATE TABLE PAYMENT_METHOD(CODE VARCHAR, NAME VARCHAR, STATUS INT, SORT_ORDER INT)");
         jdbc.update("INSERT INTO PAYMENT_METHOD VALUES('CASH','Numerário',1,1),('MPESA','M-Pesa',1,2),('EMOLA','e-Mola',1,3),('CARD','Cartão / POS',1,4),('TRANSFER','Transferência',1,5)");
@@ -22,10 +22,10 @@ class ReportServiceTests {
         jdbc.execute("CREATE TABLE STOCK(ID BIGINT, PRODUCT_ID BIGINT, STATUS INT, QUANTITY DECIMAL(10,3))");
         jdbc.execute("CREATE TABLE STOCK_MOVEMENT(ID BIGINT, STOCK_ID BIGINT, STATUS INT, CREATED_DATE TIMESTAMP, MOVEMENT_TYPE VARCHAR, QUANTITY DECIMAL(10,3), DESCRIPTION VARCHAR, CREATED_BY VARCHAR, REASON VARCHAR)");
         jdbc.update("INSERT INTO CLIENT VALUES(1,'=SUM(A1:A9)','<Cliente>')");
-        for (int i=1;i<=15;i++) jdbc.update("INSERT INTO SALE VALUES(?,1,1,'COMPLETED','2026-09-30 23:59:59','2026-08-01 12:00:00',?,10,?)",i,i<=12?"seller":"manager",i<=10?"CASH":i<=14?"MPESA":null);
-        jdbc.update("INSERT INTO SALE VALUES(16,NULL,1,'ORDERS',NULL,'2026-09-30 12:00:00','seller',500,NULL)");
-        jdbc.update("INSERT INTO SALE VALUES(17,NULL,1,'COMPLETED','2026-10-01 00:00:00','2026-09-30 12:00:00','seller',500,NULL)");
-        jdbc.update("INSERT INTO SALE VALUES(18,NULL,0,'COMPLETED','2026-09-30 12:00:00','2026-09-30 12:00:00','seller',500,NULL)");
+        for (int i=1;i<=15;i++) jdbc.update("INSERT INTO SALE VALUES(?,1,1,'COMPLETED','2026-09-30 23:59:59','2026-08-01 12:00:00',?,10,?,NULL)",i,i<=12?"seller":"manager",i<=10?"CASH":i<=14?"MPESA":null);
+        jdbc.update("INSERT INTO SALE VALUES(16,NULL,1,'ORDERS',NULL,'2026-09-30 12:00:00','seller',500,NULL,NULL)");
+        jdbc.update("INSERT INTO SALE VALUES(17,NULL,1,'COMPLETED','2026-10-01 00:00:00','2026-09-30 12:00:00','seller',500,NULL,NULL)");
+        jdbc.update("INSERT INTO SALE VALUES(18,NULL,0,'COMPLETED','2026-09-30 12:00:00','2026-09-30 12:00:00','seller',500,NULL,NULL)");
         jdbc.update("INSERT INTO UNIT VALUES(1,'kg')");
         jdbc.update("INSERT INTO PRODUCT VALUES(1,1,'P001','Camarão',1,400,600,1,NULL),(2,1,'P002','Peixe',1,100,150,2,NULL),(3,1,'P003','Inativo',0,50,80,2,NULL)");
         jdbc.update("INSERT INTO SPECIES VALUES(1,'Tigre'),(2,'Pargo')");
@@ -80,7 +80,7 @@ class ReportServiceTests {
         check(metrics.get("Margem %").compareTo(new java.math.BigDecimal("40.0"))==0);
         check(metrics.get("Vendas sem custo registado").intValueExact()==1);
         var row=read(service(),"sales","","",1).rows().stream().filter(r->r.get(0).toString().equals("1")).findFirst().orElseThrow();
-        check(new java.math.BigDecimal(row.get(6).toString()).compareTo(new java.math.BigDecimal("6"))==0 && new java.math.BigDecimal(row.get(7).toString()).compareTo(new java.math.BigDecimal("4"))==0);
+        check(new java.math.BigDecimal(row.get(7).toString()).compareTo(new java.math.BigDecimal("6"))==0 && new java.math.BigDecimal(row.get(8).toString()).compareTo(new java.math.BigDecimal("4"))==0);
     }
     @Test void productsGroupQuantitiesRevenueAndMargin() {
         var report=read(service(),"products","","",0);

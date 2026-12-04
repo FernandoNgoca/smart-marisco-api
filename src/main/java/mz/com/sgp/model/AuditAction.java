@@ -10,7 +10,8 @@ public enum AuditAction {
 	USER_DISABLED("Utilizador desativado"),
 	USER_ENABLED("Utilizador reativado"),
 	USER_ROLES("Permissões alteradas"),
-	STOCK_ADJUSTED("Ajuste de stock");
+	STOCK_ADJUSTED("Ajuste de stock"),
+	SALE_DISCOUNTED("Desconto em venda");
 
 	private final String label;
 

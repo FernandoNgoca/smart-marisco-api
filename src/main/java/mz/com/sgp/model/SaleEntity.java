@@ -78,6 +78,20 @@ public class SaleEntity extends AuditableEntity {
     public BigDecimal getChangeGiven() { return changeGiven; }
     public void setChangeGiven(BigDecimal value) { changeGiven = value; }
 
+    /** Valor antes do desconto (só preenchido quando há desconto). */
+    @Column(name = "SUBTOTAL_VALUE", precision = 19, scale = 2)
+    private BigDecimal subtotalValue;
+    @Column(name = "DISCOUNT_AMOUNT", precision = 19, scale = 2)
+    private BigDecimal discountAmount;
+    @Column(name = "DISCOUNT_REASON", length = 120)
+    private String discountReason;
+    public BigDecimal getSubtotalValue() { return subtotalValue; }
+    public void setSubtotalValue(BigDecimal value) { subtotalValue = value; }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal value) { discountAmount = value; }
+    public String getDiscountReason() { return discountReason; }
+    public void setDiscountReason(String value) { discountReason = value; }
+
 	public ClientEntity getClient() {
 		return client;
 	}

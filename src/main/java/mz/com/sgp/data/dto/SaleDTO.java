@@ -65,6 +65,25 @@ public class SaleDTO extends AuditableDTO<SaleDTO> {
     public java.math.BigDecimal getChangeGiven() { return changeGiven; }
     public void setChangeGiven(java.math.BigDecimal value) { changeGiven = value; }
 
+    /** Entrada: desconto pedido pelo Gerente ("PERCENT" ou "AMOUNT"), o valor e o motivo. */
+    private String discountType;
+    private java.math.BigDecimal discountValue;
+    public String getDiscountType() { return discountType; }
+    public void setDiscountType(String value) { discountType = value; }
+    public java.math.BigDecimal getDiscountValue() { return discountValue; }
+    public void setDiscountValue(java.math.BigDecimal value) { discountValue = value; }
+
+    /** Valor antes do desconto (só preenchido quando há desconto). */
+    private java.math.BigDecimal subtotalValue;
+    private java.math.BigDecimal discountAmount;
+    private String discountReason;
+    public java.math.BigDecimal getSubtotalValue() { return subtotalValue; }
+    public void setSubtotalValue(java.math.BigDecimal value) { subtotalValue = value; }
+    public java.math.BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(java.math.BigDecimal value) { discountAmount = value; }
+    public String getDiscountReason() { return discountReason; }
+    public void setDiscountReason(String value) { discountReason = value; }
+
 	public ClientDTO getClient() {
 		return client;
 	}

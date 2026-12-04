@@ -45,12 +45,19 @@ public class OrderLifecycleService {
         setClient(sale, input.getClientId());
         var lines = prepare(requested, List.of());
         sale.setTotalValue(total(lines));
+        if (input.getDiscountType() != null || input.getDiscountValue() != null) {
+            if (sale.getOrderRecord()) throw error(HttpStatus.BAD_REQUEST, "Os descontos aplicam-se só a vendas diretas");
+            discount(sale, input);
+        }
         // Uma venda direta paga-se já; um pedido só paga quando é concluído.
         if (!sale.getOrderRecord())
             pay(sale, new PaymentDTO(input.getPaymentMethod(), input.getPaymentReference(), input.getAmountReceived()));
         sales.saveAndFlush(sale);
         for (var line : lines) line.setSaleId(sale.getId());
         items.saveAll(lines);
+        if (sale.getDiscountAmount() != null)
+            audit.record(AuditAction.SALE_DISCOUNTED, "SALE", sale.getId(), "Venda #" + sale.getId() + ": desconto de "
+                + AuditService.money(sale.getDiscountAmount()) + " sobre " + AuditService.money(sale.getSubtotalValue()) + " · " + sale.getDiscountReason());
         if (!sale.getOrderRecord()) {
             moveStock(lines, MovementType.EXIT, (sale.getOrderRecord() ? "Pedido #" : "Venda #") + sale.getId());
             sale.setStockDeducted(true);
@@ -187,6 +194,37 @@ public class OrderLifecycleService {
             movements.create(movement);
         });
     }
+    /** Limite do desconto, em % do subtotal, para evitar erros como 90% em vez de 9%. */
+    static final BigDecimal MAX_DISCOUNT_PERCENT = new BigDecimal("20");
+
+    /**
+     * Desconto do Gerente no total da venda (em % ou em MT), com motivo obrigatório. O total é sempre recalculado
+     * aqui a partir dos preços guardados; o subtotal antes do desconto fica guardado à parte.
+     */
+    private void discount(SaleEntity sale, SaleDTO input) {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean manager = auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_MANAGER".equals(a.getAuthority()));
+        if (!manager) throw error(HttpStatus.FORBIDDEN, "Só o Gerente pode aplicar descontos");
+        BigDecimal value = input.getDiscountValue();
+        if (value == null || value.signum() <= 0 || value.stripTrailingZeros().scale() > 2)
+            throw error(HttpStatus.BAD_REQUEST, "Indique um desconto maior que zero, com até 2 casas decimais");
+        String reason = input.getDiscountReason() == null ? "" : input.getDiscountReason().trim();
+        if (reason.length() < 3 || reason.length() > 120) throw error(HttpStatus.BAD_REQUEST, "Indique o motivo do desconto (3 a 120 caracteres)");
+        BigDecimal subtotal = sale.getTotalValue();
+        BigDecimal amount = switch (input.getDiscountType() == null ? "" : input.getDiscountType()) {
+            case "PERCENT" -> subtotal.multiply(value).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            case "AMOUNT" -> value.setScale(2, RoundingMode.HALF_UP);
+            default -> throw error(HttpStatus.BAD_REQUEST, "Tipo de desconto inválido");
+        };
+        BigDecimal max = subtotal.multiply(MAX_DISCOUNT_PERCENT).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        if (amount.signum() <= 0 || amount.compareTo(max) > 0)
+            throw error(HttpStatus.BAD_REQUEST, "O desconto não pode passar de " + MAX_DISCOUNT_PERCENT + "% do valor (" + AuditService.money(max) + ")");
+        sale.setSubtotalValue(subtotal);
+        sale.setDiscountAmount(amount);
+        sale.setDiscountReason(reason);
+        sale.setTotalValue(subtotal.subtract(amount));
+    }
+
     private BigDecimal cost(ProductEntity product) {
         return product.getPrice() == null ? null : product.getPrice().setScale(2, RoundingMode.HALF_UP);
     }

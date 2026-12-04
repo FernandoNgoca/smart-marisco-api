@@ -225,6 +225,48 @@ class OrderLifecycleTests {
         var saleCost = (BigDecimal) em.createQuery("select i.unitCost from SaleItemEntity i where i.saleId = :id").setParameter("id", sale.getId()).getSingleResult();
         assertThat(saleCost).isEqualByComparingTo("1");
     }
+    SaleDTO discounted(String quantity, String type, String value, String reason, String received, String role) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+            new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("ngoca", null,
+                java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(role))));
+        try {
+            var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.COMPLETED); sale.setPaymentMethod("CASH");
+            sale.setAmountReceived(new BigDecimal(received));
+            sale.setDiscountType(type); sale.setDiscountValue(value == null ? null : new BigDecimal(value)); sale.setDiscountReason(reason);
+            var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity));
+            return service.create(sale, List.of(line));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+    @Test void managerDiscountReducesTotalChangeAndIsLogged() {
+        // 2 kg a 100 = 200; 10% de desconto deixa 180, e com 200 entregues o troco é 20.
+        var sale = discounted("2", "PERCENT", "10", "  Cliente habitual ", "200", "ROLE_MANAGER");
+        assertThat(sale.getSubtotalValue()).isEqualByComparingTo("200");
+        assertThat(sale.getDiscountAmount()).isEqualByComparingTo("20");
+        assertThat(sale.getTotalValue()).isEqualByComparingTo("180");
+        assertThat(sale.getChangeGiven()).isEqualByComparingTo("20");
+        assertThat(sale.getDiscountReason()).isEqualTo("Cliente habitual");
+        assertThat(auditService.forEntity("SALE", sale.getId()).get(0).summary())
+            .isEqualTo("Venda #" + sale.getId() + ": desconto de 20,00 MT sobre 200,00 MT · Cliente habitual");
+        var amount = discounted("1", "AMOUNT", "15.5", "Produto com defeito", "100", "ROLE_MANAGER");
+        assertThat(amount.getTotalValue()).isEqualByComparingTo("84.50");
+    }
+    @Test void discountsAreLimitedAndOnlyForManagers() {
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "10", "Cliente habitual", "200", "ROLE_USER")).hasMessageContaining("Só o Gerente");
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "21", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("20%");
+        assertThatThrownBy(() -> discounted("2", "AMOUNT", "40.01", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("20%");
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "10", "  ", "200", "ROLE_MANAGER")).hasMessageContaining("motivo");
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "0", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("maior que zero");
+        assertThatThrownBy(() -> discounted("2", "OUTRO", "5", "Cliente habitual", "200", "ROLE_MANAGER")).hasMessageContaining("Tipo de desconto");
+        // Com desconto de 10% o total é 180: 179 entregues não chega.
+        assertThatThrownBy(() -> discounted("2", "PERCENT", "10", "Cliente habitual", "179", "ROLE_MANAGER")).hasMessageContaining("menor que o total");
+        assertThat(stock.getQuantity()).isEqualByComparingTo("10");
+        var order = new SaleDTO(); order.setSaleStatus(SaleStatus.ORDERS); order.setClientId(client.getId());
+        order.setDiscountType("PERCENT"); order.setDiscountValue(BigDecimal.TEN); order.setDiscountReason("Teste");
+        var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(BigDecimal.ONE);
+        assertThatThrownBy(() -> service.create(order, List.of(line))).hasMessageContaining("só a vendas diretas");
+    }
     @Test void insufficientStockLeavesOrderPending() {
         var order = create("20");
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
