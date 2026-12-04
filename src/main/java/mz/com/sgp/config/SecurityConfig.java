@@ -61,6 +61,9 @@ public class SecurityConfig {
                         .requestMatchers("/auth/createUser", "/auth", "/auth/", "/auth/users/**").hasRole("ADMIN")
                         .requestMatchers("/auth/change-password", "/auth/update-user").authenticated()
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").hasRole("ADMIN")
+                        // Contactos de suporte: todos leem (o Administrador também vê o Suporte); só o Administrador altera.
+                        .requestMatchers(HttpMethod.GET, "/api/settings/v1/support").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/settings/v1/support").hasRole("ADMIN")
                         .requestMatchers("/api/reports/**").access(new WebExpressionAuthorizationManager("!hasRole('ADMIN') and hasRole('MANAGER')"))
                         .requestMatchers(HttpMethod.GET, "/api/**").access(new WebExpressionAuthorizationManager("!hasRole('ADMIN') and hasAnyRole('MANAGER', 'USER')"))
                         .requestMatchers(HttpMethod.POST, "/api/sale/v1/orders/*/complete", "/api/sale/v1/orders/*/cancel", "/api/sale/v1", "/api/client/v1", "/api/stock/v1", "/api/stockMovement/v1")
