@@ -64,6 +64,9 @@ public class SecurityConfig {
                         // Registo de atividade: só leitura, para Administrador e Gerente.
                         .requestMatchers(HttpMethod.GET, "/api/audit/**").hasAnyRole("ADMIN", "MANAGER")
                         .requestMatchers("/api/audit/**").denyAll()
+                        // Dados da empresa: leitura pública (login); só o Administrador altera.
+                        .requestMatchers(HttpMethod.GET, "/api/settings/v1/company").permitAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/settings/v1/company").hasRole("ADMIN")
                         // Contactos de suporte: todos leem (o Administrador também vê o Suporte); só o Administrador altera.
                         .requestMatchers(HttpMethod.GET, "/api/settings/v1/support").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/settings/v1/support").hasRole("ADMIN")

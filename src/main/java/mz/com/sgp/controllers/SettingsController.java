@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import mz.com.sgp.services.CompanyService;
 import mz.com.sgp.services.SupportContactService;
 import mz.com.sgp.services.SupportContactService.SupportContact;
 
@@ -14,8 +15,18 @@ import mz.com.sgp.services.SupportContactService.SupportContact;
 @RequestMapping("api/settings/v1")
 public class SettingsController {
     private final SupportContactService contacts;
+    private final CompanyService company;
 
-    public SettingsController(SupportContactService contacts) { this.contacts = contacts; }
+    public SettingsController(SupportContactService contacts, CompanyService company) { this.contacts = contacts; this.company = company; }
+
+    /** Público: o login mostra o nome e o logótipo antes de haver sessão. */
+    @GetMapping("/company")
+    public CompanyService.Company company() { return company.get(); }
+
+    @PutMapping("/company")
+    public CompanyService.Company updateCompany(@RequestBody CompanyService.Company request, Principal principal) {
+        return company.update(request, principal.getName());
+    }
 
     @GetMapping("/support")
     public SupportContact support() { return contacts.get(); }

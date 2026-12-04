@@ -20,7 +20,12 @@ public final class ReportWorkbook {
     private static final int TITLE = 1, MUTED = 2, HEADER = 3, LABEL = 4, MONEY = 5, NUMBER = 6, METRIC = 7;
 
     public static byte[] write(ReportService.Report report) throws IOException {
-        byte[] logo = logo();
+        return write(report, mz.com.sgp.services.CompanyService.DEFAULT_NAME, null);
+    }
+
+    /** companyLogoPng null usa o logótipo original. */
+    public static byte[] write(ReportService.Report report, String companyName, byte[] companyLogoPng) throws IOException {
+        byte[] logo = companyLogoPng != null ? companyLogoPng : logo();
         var bytes = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
             entry(zip, "[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
@@ -30,7 +35,7 @@ public final class ReportWorkbook {
             entry(zip, "xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Relatório\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
             entry(zip, "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>");
             entry(zip, "xl/styles.xml", STYLES);
-            entry(zip, "xl/worksheets/sheet1.xml", sheet(report, logo != null));
+            entry(zip, "xl/worksheets/sheet1.xml", sheet(report, companyName, logo != null));
             if (logo != null) {
                 entry(zip, "xl/worksheets/_rels/sheet1.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing1.xml\"/></Relationships>");
                 entry(zip, "xl/drawings/drawing1.xml", "<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>76200</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:from><xdr:ext cx=\"" + LOGO_CX + "\" cy=\"" + LOGO_CY + "\"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"2\" name=\"Logótipo\"/><xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"" + LOGO_CX + "\" cy=\"" + LOGO_CY + "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>");
@@ -41,12 +46,12 @@ public final class ReportWorkbook {
         return bytes.toByteArray();
     }
 
-    private static String sheet(ReportService.Report report, boolean withLogo) {
+    private static String sheet(ReportService.Report report, String companyName, boolean withLogo) {
         int columns = Math.max(report.columns().size(), 2);
         var rows = new StringBuilder();
         int r = 0;
         // Cabeçalho: logótipo na coluna A (linhas 1-3), texto a partir da coluna B.
-        rows.append(row(++r, 26, cell(r, 1, "Mariscos do Índico — " + report.title(), TITLE)));
+        rows.append(row(++r, 26, cell(r, 1, companyName + " — " + report.title(), TITLE)));
         rows.append(row(++r, 0, cell(r, 1, report.period(), MUTED)));
         rows.append(row(++r, 0, cell(r, 1, "Gerado em " + date(report.generatedAt()) + " · " + report.totalElements() + " registos", MUTED)));
         r++; // linha em branco
