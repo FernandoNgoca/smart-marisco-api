@@ -48,6 +48,8 @@ public class StockMovementServices {
 
     @Autowired private mz.com.sgp.repository.StockRepository stocks;
 
+    @Autowired private AuditService audit;
+
     private static final int MAX_NOTE = 200;
 
     private static ResponseStatusException bad(String message) {
@@ -125,7 +127,11 @@ public class StockMovementServices {
 			movement.setType(MovementType.EXIT);
 			movement.setQuantity(request.quantity());
 		}
-		return create(movement);
+		var saved = create(movement);
+		String product = stock.getProduct() == null ? "Stock #" + stock.getId() : stock.getProduct().getName();
+		audit.record(mz.com.sgp.model.AuditAction.STOCK_ADJUSTED, "STOCK", stock.getId(), product + ": " + movement.getDescription() + " · "
+			+ (movement.getType() == MovementType.ENTRY ? "+" : "−") + AuditService.quantity(movement.getQuantity()));
+		return saved;
 	}
 
 	public StockMovementDTO findByStockId(Long id) {

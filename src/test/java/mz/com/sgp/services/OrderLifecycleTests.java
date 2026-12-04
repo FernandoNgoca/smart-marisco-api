@@ -28,6 +28,8 @@ import org.hamcrest.Matchers;
 @ActiveProfiles("test")
 @Transactional
 class OrderLifecycleTests {
+    @org.springframework.beans.factory.annotation.Autowired AuditService auditService;
+    @org.springframework.beans.factory.annotation.Autowired ProductServices productServices;
     @Autowired MockMvc mvc;
     @Autowired EntityManager em;
     @Autowired OrderLifecycleService service;
@@ -213,6 +215,34 @@ class OrderLifecycleTests {
         assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), CARD)).isInstanceOf(ResponseStatusException.class).hasMessageContaining("Stock insuficiente");
         assertThat(sales.findById(order.getId()).orElseThrow().getSaleStatus()).isEqualTo(SaleStatus.ORDERS);
         assertThat(movements.count()).isZero();
+    }
+    @Test void completingAndCancellingOrdersIsLoggedWithWhoDidIt() {
+        var done = create("1");
+        var canceled = create("2");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+            new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                org.springframework.security.core.userdetails.User.withUsername("ngoca").password("x").roles("MANAGER").build(), null, java.util.List.of()));
+        try {
+            service.complete(done.getId(), done.getVersion(), new PaymentDTO(PaymentMethod.MPESA, null, null));
+            service.cancel(canceled.getId(), canceled.getVersion());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        var completedLog = auditService.forEntity("SALE", done.getId());
+        assertThat(completedLog).hasSize(1);
+        assertThat(completedLog.get(0).summary()).isEqualTo("Pedido #" + done.getId() + " concluído · 100,00 MT · M-Pesa");
+        assertThat(completedLog.get(0).user()).isEqualTo("ngoca");
+        assertThat(auditService.forEntity("SALE", canceled.getId()).get(0).actionLabel()).isEqualTo("Pedido cancelado");
+    }
+    @Test void priceChangesKeepAHistory() {
+        var dto = productServices.findById(product.getId());
+        dto.setSalePrice(new BigDecimal("120")); dto.setPrice(BigDecimal.ONE);
+        productServices.update(dto);
+        dto.setName("Camarão");
+        productServices.update(dto);
+        var history = auditService.forEntity("PRODUCT", product.getId());
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).summary()).endsWith(": venda 100,00 MT → 120,00 MT");
     }
     @Test void cancellationDoesNotChangeStockAndCannotBeCompleted() {
         var order = create("2");

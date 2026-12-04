@@ -23,6 +23,7 @@ class ProductStockDeletionTests {
             var service = new ProductServices();
             ReflectionTestUtils.setField(service, "productRepository", products);
             ReflectionTestUtils.setField(service, "stockRepository", stocks);
+            ReflectionTestUtils.setField(service, "audit", mock(AuditService.class));
             var product = new ProductEntity();
             product.setId(1L);
             product.setStatus(EntityState.ACTIVE);
@@ -46,6 +47,7 @@ class ProductStockDeletionTests {
             var service = new ProductServices();
             ReflectionTestUtils.setField(service, "productRepository", products);
             ReflectionTestUtils.setField(service, "stockRepository", stocks);
+            ReflectionTestUtils.setField(service, "audit", mock(AuditService.class));
             var product = new ProductEntity();
             product.setId(1L);
             product.setStatus(EntityState.ACTIVE);

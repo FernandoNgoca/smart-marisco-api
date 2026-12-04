@@ -46,6 +46,9 @@ public class ProductServices {
     @Autowired
     private StockRepository stockRepository;
 
+    @Autowired
+    private AuditService audit;
+
 	@Autowired
 	PagedResourcesAssembler<ProductDTO> assembler;
 
@@ -109,6 +112,15 @@ public class ProductServices {
 		ProductEntity entity = productRepository.findById(product.getId())
 				.orElseThrow(() -> new ResourceNotFoundException("Não encontrado prodotp!"));
 
+		// Guarda o histórico de preços: compra e venda, antes → depois.
+		var changes = new java.util.ArrayList<String>();
+		if (!sameAmount(entity.getPrice(), product.getPrice()))
+			changes.add("compra " + AuditService.money(entity.getPrice()) + " → " + AuditService.money(product.getPrice()));
+		if (!sameAmount(entity.getSalePrice(), product.getSalePrice()))
+			changes.add("venda " + AuditService.money(entity.getSalePrice()) + " → " + AuditService.money(product.getSalePrice()));
+		if (!changes.isEmpty())
+			audit.record(mz.com.sgp.model.AuditAction.PRODUCT_PRICE, "PRODUCT", entity.getId(), entity.getName() + ": " + String.join("; ", changes));
+
 		entity.setName(product.getName());
 		entity.setDescription(product.getDescription());
 		entity.setSpeciesId(product.getSpeciesId());
@@ -119,6 +131,10 @@ public class ProductServices {
 		entity.setMinStock(product.getMinStock());
 
 		return parseObject(productRepository.save(entity), ProductDTO.class);
+	}
+
+	private static boolean sameAmount(java.math.BigDecimal a, java.math.BigDecimal b) {
+		return a == null ? b == null : b != null && a.compareTo(b) == 0;
 	}
 
 	@Transactional
@@ -133,6 +149,7 @@ public class ProductServices {
         }
 
 		entity.setStatus(EntityState.INACTIVE);
+        audit.record(mz.com.sgp.model.AuditAction.PRODUCT_DISABLED, "PRODUCT", id, "Produto " + entity.getName() + " desativado");
 
 		productRepository.save(entity);
 

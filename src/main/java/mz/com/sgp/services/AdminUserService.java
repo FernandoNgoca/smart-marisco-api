@@ -19,7 +19,11 @@ public class AdminUserService {
     private final UserRepository users;
     private final PermissionRepository permissions;
     private final RefreshTokenRepository tokens;
-    public AdminUserService(UserRepository users,PermissionRepository permissions,RefreshTokenRepository tokens){this.users=users;this.permissions=permissions;this.tokens=tokens;}
+    private final AuditService audit;
+    public AdminUserService(UserRepository users,PermissionRepository permissions,RefreshTokenRepository tokens,AuditService audit){this.users=users;this.permissions=permissions;this.tokens=tokens;this.audit=audit;}
+    private static String roleNames(java.util.Collection<String> roles){
+        return roles.stream().map(r->switch(r){case "ROLE_ADMIN"->"Administrador";case "ROLE_MANAGER"->"Gerente";case "ROLE_USER"->"Utilizador";default->r;}).sorted().collect(java.util.stream.Collectors.joining(", "));
+    }
     public record Edit(String fullName,List<String> roles) {}
     public record Enabled(Boolean enabled) {}
     @Transactional(readOnly=true)
@@ -34,6 +38,7 @@ public class AdminUserService {
         var selected=permissions.findByDescriptionIn(roles);
         if(selected.size()!=roles.size())throw error(HttpStatus.BAD_REQUEST,"Permissões indisponíveis");
         boolean changed=!new HashSet<>(target.getRoles()).equals(new HashSet<>(roles));
+        if(changed)audit.record(mz.com.sgp.model.AuditAction.USER_ROLES,"USER",id,target.getUsername()+": "+roleNames(target.getRoles())+" → "+roleNames(roles));
         target.setFullName(request.fullName().trim()); target.setPermissions(selected);
         if(changed)revoke(target);
         return dto(users.save(target));
@@ -43,7 +48,11 @@ public class AdminUserService {
         if(request==null||request.enabled()==null)throw error(HttpStatus.BAD_REQUEST,"Estado obrigatório");
         var actor=actor();var target=target(id);
         if(actor.getId().equals(id) && !request.enabled())throw error(HttpStatus.CONFLICT,"Não pode desativar a sua própria conta");
-        if(target.isEnabled()!=request.enabled()){target.setEnabled(request.enabled());revoke(target);}
+        if(target.isEnabled()!=request.enabled()){
+            target.setEnabled(request.enabled());revoke(target);
+            audit.record(request.enabled()?mz.com.sgp.model.AuditAction.USER_ENABLED:mz.com.sgp.model.AuditAction.USER_DISABLED,"USER",id,
+                "Utilizador "+target.getUsername()+(request.enabled()?" reativado":" desativado"));
+        }
         return dto(users.save(target));
     }
     private UserEntity actor(){

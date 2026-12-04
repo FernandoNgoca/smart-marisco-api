@@ -35,6 +35,12 @@ public class SaleDTO extends AuditableDTO<SaleDTO> {
     public boolean getStockDeducted() { return stockDeducted; }
     public void setStockDeducted(boolean value) { stockDeducted = value; }
 
+    /** Só leitura: quem alterou a venda por último (num pedido cancelado, quem o cancelou). */
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private String updatedBy;
+    public String getUpdatedBy() { return updatedBy; }
+    public void setUpdatedBy(String value) { updatedBy = value; }
+
     private Long version;
     public Long getVersion() { return version; }
     public void setVersion(Long value) { version = value; }

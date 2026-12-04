@@ -18,6 +18,8 @@ import mz.com.sgp.repository.StockMovementRepository;
 import mz.com.sgp.repository.StockRepository;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class StockAdjustmentTests {
@@ -25,6 +27,7 @@ class StockAdjustmentTests {
     StockMovementRepository movements;
     StockServices stockServices;
     StockMovementServices service;
+    AuditService audit;
 
     @BeforeEach void setUp() {
         stocks = mock(StockRepository.class);
@@ -34,6 +37,8 @@ class StockAdjustmentTests {
         ReflectionTestUtils.setField(service, "stocks", stocks);
         ReflectionTestUtils.setField(service, "stockMovementRepository", movements);
         ReflectionTestUtils.setField(service, "stockServices", stockServices);
+        audit = mock(AuditService.class);
+        ReflectionTestUtils.setField(service, "audit", audit);
         when(movements.save(any())).thenAnswer(call -> call.getArgument(0));
         var stock = new StockEntity();
         stock.setId(1L);
@@ -50,6 +55,7 @@ class StockAdjustmentTests {
         assertEquals(AdjustmentReason.BREAKAGE, saved.getReason());
         assertEquals("Quebra de peso / descongelamento — descongelou", saved.getDescription());
         assertEquals(0, new BigDecimal("7.5").compareTo(savedBalance()));
+        verify(audit).record(eq(mz.com.sgp.model.AuditAction.STOCK_ADJUSTED), eq("STOCK"), eq(1L), contains("Quebra de peso / descongelamento — descongelou · −2,5"));
     }
 
     @Test void countBelowStockBecomesExitAndAboveBecomesEntry() {

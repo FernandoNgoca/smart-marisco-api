@@ -61,6 +61,9 @@ public class SecurityConfig {
                         .requestMatchers("/auth/createUser", "/auth", "/auth/", "/auth/users/**").hasRole("ADMIN")
                         .requestMatchers("/auth/change-password", "/auth/update-user").authenticated()
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").hasRole("ADMIN")
+                        // Registo de atividade: só leitura, para Administrador e Gerente.
+                        .requestMatchers(HttpMethod.GET, "/api/audit/**").hasAnyRole("ADMIN", "MANAGER")
+                        .requestMatchers("/api/audit/**").denyAll()
                         // Contactos de suporte: todos leem (o Administrador também vê o Suporte); só o Administrador altera.
                         .requestMatchers(HttpMethod.GET, "/api/settings/v1/support").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/settings/v1/support").hasRole("ADMIN")

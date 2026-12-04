@@ -25,11 +25,13 @@ public class OrderLifecycleService {
     private final ClientRepository clients;
     private final StockRepository stocks;
     private final StockMovementServices movements;
+    private final AuditService audit;
 
     public OrderLifecycleService(SaleRepository sales, SaleItemRepository items, ProductRepository products,
-            ClientRepository clients, StockRepository stocks, StockMovementServices movements) {
+            ClientRepository clients, StockRepository stocks, StockMovementServices movements, AuditService audit) {
         this.sales = sales; this.items = items; this.products = products;
         this.clients = clients; this.stocks = stocks; this.movements = movements;
+        this.audit = audit;
     }
 
     public SaleDTO create(SaleDTO input, List<SaleItemDTO> requested) {
@@ -100,6 +102,8 @@ public class OrderLifecycleService {
         sale.setStockDeducted(true);
         sale.setSaleStatus(SaleStatus.COMPLETED);
         sale.setCompletedDate(LocalDateTime.now());
+        audit.record(AuditAction.ORDER_COMPLETED, "SALE", id, "Pedido #" + id + " concluído · " + AuditService.money(sale.getTotalValue())
+            + " · " + sale.getPaymentMethod().label());
         return dto(sale);
     }
 
@@ -113,6 +117,7 @@ public class OrderLifecycleService {
             sale.setStockDeducted(false);
         }
         sale.setSaleStatus(SaleStatus.CANCELED);
+        audit.record(AuditAction.ORDER_CANCELED, "SALE", id, "Pedido #" + id + " cancelado · " + AuditService.money(sale.getTotalValue()));
         return dto(sale);
     }
 
