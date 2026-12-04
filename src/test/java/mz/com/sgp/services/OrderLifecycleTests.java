@@ -87,7 +87,7 @@ class OrderLifecycleTests {
     void historyFiltersByStatusSaleNumberAndDate() throws Exception {
         var pending = create("2");
         var done = create("3");
-        service.complete(done.getId(), done.getVersion());
+        service.complete(done.getId(), done.getVersion(), CARD);
         em.flush();
         var today = java.time.LocalDate.now();
 
@@ -132,6 +132,7 @@ class OrderLifecycleTests {
         assertThat(em.find(ClientEntity.class, client.getId()).getStatus()).isEqualTo(EntityState.INACTIVE);
     }
 
+    static final PaymentDTO CARD = new PaymentDTO(PaymentMethod.CARD, null, null);
     SaleDTO create(String quantity) {
         var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.ORDERS); sale.setClientId(client.getId()); sale.setTotalValue(BigDecimal.ONE);
         var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity)); line.setUnitPrice(BigDecimal.ONE);
@@ -145,17 +146,57 @@ class OrderLifecycleTests {
         product.setSalePrice(new BigDecimal("200")); em.flush();
         var detail = service.detail(order.getId());
         assertThat(detail.getItems().get(0).getUnitPrice()).isEqualByComparingTo("100");
-        var completed = service.complete(order.getId(), order.getVersion());
+        var completed = service.complete(order.getId(), order.getVersion(), CARD);
         assertThat(completed.getSaleStatus()).isEqualTo(SaleStatus.COMPLETED);
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
-        service.complete(order.getId(), order.getVersion());
+        service.complete(order.getId(), order.getVersion(), CARD);
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
         assertThat(movements.count()).isEqualTo(1);
+    }
+    SaleDTO sell(String quantity, PaymentMethod method, String reference, String received) {
+        var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.COMPLETED);
+        sale.setPaymentMethod(method); sale.setPaymentReference(reference);
+        sale.setAmountReceived(received == null ? null : new BigDecimal(received));
+        var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity));
+        return service.create(sale, List.of(line));
+    }
+    @Test void directSaleRecordsPaymentAndChange() {
+        var cash = sell("2", PaymentMethod.CASH, "ignorada", "500");
+        assertThat(cash.getTotalValue()).isEqualByComparingTo("200");
+        assertThat(cash.getAmountReceived()).isEqualByComparingTo("500");
+        assertThat(cash.getChangeGiven()).isEqualByComparingTo("300");
+        assertThat(cash.getPaymentReference()).isNull();
+        var mpesa = sell("1", PaymentMethod.MPESA, "  QWE123  ", "999");
+        assertThat(mpesa.getPaymentMethod()).isEqualTo(PaymentMethod.MPESA);
+        assertThat(mpesa.getPaymentReference()).isEqualTo("QWE123");
+        assertThat(mpesa.getAmountReceived()).isNull();
+        assertThat(mpesa.getChangeGiven()).isNull();
+        assertThat(stock.getQuantity()).isEqualByComparingTo("7");
+    }
+    @Test void directSaleWithoutValidPaymentMovesNothing() {
+        assertThatThrownBy(() -> sell("1", null, null, null)).hasMessageContaining("forma de pagamento");
+        assertThatThrownBy(() -> sell("2", PaymentMethod.CASH, null, null)).hasMessageContaining("valor entregue");
+        assertThatThrownBy(() -> sell("2", PaymentMethod.CASH, null, "199.99")).hasMessageContaining("menor que o total");
+        assertThatThrownBy(() -> sell("2", PaymentMethod.CASH, null, "200.001")).hasMessageContaining("2 casas decimais");
+        assertThatThrownBy(() -> sell("1", PaymentMethod.TRANSFER, "x".repeat(61), null)).hasMessageContaining("60 caracteres");
+        assertThat(stock.getQuantity()).isEqualByComparingTo("10");
+        assertThat(movements.count()).isZero();
+    }
+    @Test void completingOrderRequiresPayment() {
+        var order = create("3");
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), null)).hasMessageContaining("forma de pagamento");
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), new PaymentDTO(PaymentMethod.CASH, null, new BigDecimal("299"))))
+            .hasMessageContaining("menor que o total");
+        assertThat(sales.findById(order.getId()).orElseThrow().getSaleStatus()).isEqualTo(SaleStatus.ORDERS);
+        assertThat(stock.getQuantity()).isEqualByComparingTo("10");
+        var done = service.complete(order.getId(), order.getVersion(), new PaymentDTO(PaymentMethod.CASH, null, new BigDecimal("300")));
+        assertThat(done.getChangeGiven()).isEqualByComparingTo("0");
+        assertThat(stock.getQuantity()).isEqualByComparingTo("7");
     }
     @Test void insufficientStockLeavesOrderPending() {
         var order = create("20");
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
-        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion())).isInstanceOf(ResponseStatusException.class).hasMessageContaining("Stock insuficiente");
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), CARD)).isInstanceOf(ResponseStatusException.class).hasMessageContaining("Stock insuficiente");
         assertThat(sales.findById(order.getId()).orElseThrow().getSaleStatus()).isEqualTo(SaleStatus.ORDERS);
         assertThat(movements.count()).isZero();
     }
@@ -165,7 +206,7 @@ class OrderLifecycleTests {
         service.cancel(order.getId(), order.getVersion());
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
         assertThat(movements.count()).isZero();
-        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion())).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), CARD)).isInstanceOf(ResponseStatusException.class);
     }
     @Test void editingKeepsAgreedPriceAndRejectsStaleVersion() {
         var order = create("2"); var request = service.detail(order.getId());
@@ -192,7 +233,7 @@ class OrderLifecycleTests {
         var order = create("20");
         mvc.perform(MockMvcRequestBuilders.post("/api/sale/v1/orders/" + order.getId() + "/complete")
             .with(SecurityMockMvcRequestPostProcessors.user("seller").roles("USER"))
-            .contentType("application/json").content("{\"version\":" + order.getVersion() + "}"))
+            .contentType("application/json").content("{\"version\":" + order.getVersion() + ",\"paymentMethod\":\"MPESA\"}"))
             .andExpect(MockMvcResultMatchers.status().isConflict())
             .andExpect(MockMvcResultMatchers.jsonPath("$.detail").value(Matchers.containsString("Stock insuficiente")));
     }
@@ -238,7 +279,7 @@ class OrderLifecycleTests {
 
     @Test void completedOrderRecordsMovementReference() {
         var order = create("1");
-        service.complete(order.getId(), order.getVersion());
+        service.complete(order.getId(), order.getVersion(), CARD);
         em.flush();
         var history = historyService.history(product.getId(), 0, 5, null, null, null);
         assertThat(history.items()).hasSize(1);

@@ -60,6 +60,24 @@ public class SaleEntity extends AuditableEntity {
     public java.time.LocalDateTime getCompletedDate() { return completedDate; }
     public void setCompletedDate(java.time.LocalDateTime value) { completedDate = value; }
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "PAYMENT_METHOD", length = 20)
+    private PaymentMethod paymentMethod;
+    @Column(name = "PAYMENT_REFERENCE", length = 60)
+    private String paymentReference;
+    @Column(name = "AMOUNT_RECEIVED", precision = 19, scale = 2)
+    private BigDecimal amountReceived;
+    @Column(name = "CHANGE_GIVEN", precision = 19, scale = 2)
+    private BigDecimal changeGiven;
+    public PaymentMethod getPaymentMethod() { return paymentMethod; }
+    public void setPaymentMethod(PaymentMethod value) { paymentMethod = value; }
+    public String getPaymentReference() { return paymentReference; }
+    public void setPaymentReference(String value) { paymentReference = value; }
+    public BigDecimal getAmountReceived() { return amountReceived; }
+    public void setAmountReceived(BigDecimal value) { amountReceived = value; }
+    public BigDecimal getChangeGiven() { return changeGiven; }
+    public void setChangeGiven(BigDecimal value) { changeGiven = value; }
+
 	public ClientEntity getClient() {
 		return client;
 	}

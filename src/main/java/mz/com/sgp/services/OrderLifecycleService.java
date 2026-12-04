@@ -18,6 +18,7 @@ import mz.com.sgp.validation.QuantityRules;
 @Service
 @Transactional
 public class OrderLifecycleService {
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999.99");
     private final SaleRepository sales;
     private final SaleItemRepository items;
     private final ProductRepository products;
@@ -40,6 +41,9 @@ public class OrderLifecycleService {
         setClient(sale, input.getClientId());
         var lines = prepare(requested, List.of());
         sale.setTotalValue(total(lines));
+        // Uma venda direta paga-se já; um pedido só paga quando é concluído.
+        if (!sale.getOrderRecord())
+            pay(sale, new PaymentDTO(input.getPaymentMethod(), input.getPaymentReference(), input.getAmountReceived()));
         sales.saveAndFlush(sale);
         for (var line : lines) line.setSaleId(sale.getId());
         items.saveAll(lines);
@@ -82,13 +86,14 @@ public class OrderLifecycleService {
         return dto(sale);
     }
 
-    public SaleDTO complete(Long id, Long version) {
+    public SaleDTO complete(Long id, Long version, PaymentDTO payment) {
         var sale = order(id);
         if (sale.getSaleStatus() == SaleStatus.COMPLETED) return parseObject(sale, SaleDTO.class);
         requirePending(sale);
         requireVersion(sale, version);
         var lines = lines(id);
         if (lines.isEmpty()) throw error(HttpStatus.CONFLICT, "O pedido não tem artigos");
+        pay(sale, payment);
         if (!sale.getStockDeducted()) moveStock(lines, MovementType.EXIT, (sale.getOrderRecord() ? "Pedido #" : "Venda #") + sale.getId());
         sale.setStockDeducted(true);
         sale.setSaleStatus(SaleStatus.COMPLETED);
@@ -153,7 +158,7 @@ public class OrderLifecycleService {
     private BigDecimal total(List<SaleItemEntity> lines) {
         var total = lines.stream().map(i -> i.getUnitPrice().multiply(i.getQuantity()))
             .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
-        if (total.compareTo(new BigDecimal("99999999.99")) > 0) throw error(HttpStatus.BAD_REQUEST, "O total excede o limite permitido");
+        if (total.compareTo(MAX_AMOUNT) > 0) throw error(HttpStatus.BAD_REQUEST, "O total excede o limite permitido");
         return total;
     }
     private List<SaleItemEntity> lines(Long id) { return items.findAllByStatusAndSaleId(EntityState.ACTIVE, id); }
@@ -171,6 +176,32 @@ public class OrderLifecycleService {
             movement.setDescription(description);
             movements.create(movement);
         });
+    }
+    /**
+     * Regista como foi pago; em numerário confirma que o valor entregue cobre o total e guarda o troco.
+     * Valida tudo antes de tocar na venda, para um pagamento recusado não deixar o pedido alterado.
+     */
+    private void pay(SaleEntity sale, PaymentDTO payment) {
+        if (payment == null || payment.method() == null) throw error(HttpStatus.BAD_REQUEST, "Indique a forma de pagamento");
+        boolean cash = payment.method() == PaymentMethod.CASH;
+        String reference = payment.reference() == null ? "" : payment.reference().trim();
+        if (!cash && reference.length() > 60) throw error(HttpStatus.BAD_REQUEST, "A referência do pagamento deve ter no máximo 60 caracteres");
+        BigDecimal received = null;
+        if (cash) {
+            received = payment.amountReceived();
+            if (received == null) throw error(HttpStatus.BAD_REQUEST, "Indique o valor entregue pelo cliente");
+            if (received.signum() < 0 || received.stripTrailingZeros().scale() > 2)
+                throw error(HttpStatus.BAD_REQUEST, "O valor entregue deve ter no máximo 2 casas decimais");
+            if (received.compareTo(MAX_AMOUNT) > 0) throw error(HttpStatus.BAD_REQUEST, "O valor entregue excede o limite permitido");
+            if (received.compareTo(sale.getTotalValue()) < 0)
+                throw error(HttpStatus.BAD_REQUEST, "O valor entregue (" + received.setScale(2, RoundingMode.HALF_UP).toPlainString()
+                    + " MT) é menor que o total (" + sale.getTotalValue().toPlainString() + " MT)");
+            received = received.setScale(2, RoundingMode.HALF_UP);
+        }
+        sale.setPaymentMethod(payment.method());
+        sale.setPaymentReference(cash || reference.isEmpty() ? null : reference);
+        sale.setAmountReceived(received);
+        sale.setChangeGiven(cash ? received.subtract(sale.getTotalValue()) : null);
     }
     private SaleDTO dto(SaleEntity sale) { return parseObject(sales.saveAndFlush(sale), SaleDTO.class); }
     private ResponseStatusException error(HttpStatus status, String message) { return new ResponseStatusException(status, message); }

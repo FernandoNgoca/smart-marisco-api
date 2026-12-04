@@ -12,16 +12,16 @@ class ReportServiceTests {
     private ReportService service() {
         var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
         jdbc.execute("CREATE TABLE CLIENT(ID BIGINT, FIRST_NAME VARCHAR, LAST_NAME VARCHAR)");
-        jdbc.execute("CREATE TABLE SALE(ID BIGINT, CLIENT_ID BIGINT, STATUS INT, SALE_STATUS VARCHAR, COMPLETED_DATE TIMESTAMP, CREATED_DATE TIMESTAMP, CREATED_BY VARCHAR, TOTAL_VALUE DECIMAL(12,2))");
+        jdbc.execute("CREATE TABLE SALE(ID BIGINT, CLIENT_ID BIGINT, STATUS INT, SALE_STATUS VARCHAR, COMPLETED_DATE TIMESTAMP, CREATED_DATE TIMESTAMP, CREATED_BY VARCHAR, TOTAL_VALUE DECIMAL(12,2), PAYMENT_METHOD VARCHAR)");
         jdbc.execute("CREATE TABLE UNIT(ID BIGINT, SYMBOL VARCHAR)");
         jdbc.execute("CREATE TABLE PRODUCT(ID BIGINT, UNIT_ID BIGINT, CODE VARCHAR, NAME VARCHAR, STATUS INT, PRICE DECIMAL(12,2))");
         jdbc.execute("CREATE TABLE STOCK(ID BIGINT, PRODUCT_ID BIGINT, STATUS INT, QUANTITY DECIMAL(10,3))");
         jdbc.execute("CREATE TABLE STOCK_MOVEMENT(ID BIGINT, STOCK_ID BIGINT, STATUS INT, CREATED_DATE TIMESTAMP, MOVEMENT_TYPE VARCHAR, QUANTITY DECIMAL(10,3), DESCRIPTION VARCHAR, CREATED_BY VARCHAR, REASON VARCHAR)");
         jdbc.update("INSERT INTO CLIENT VALUES(1,'=SUM(A1:A9)','<Cliente>')");
-        for (int i=1;i<=15;i++) jdbc.update("INSERT INTO SALE VALUES(?,1,1,'COMPLETED','2026-09-30 23:59:59','2026-08-01 12:00:00','seller',10)",i);
-        jdbc.update("INSERT INTO SALE VALUES(16,NULL,1,'ORDERS',NULL,'2026-09-30 12:00:00','seller',500)");
-        jdbc.update("INSERT INTO SALE VALUES(17,NULL,1,'COMPLETED','2026-10-01 00:00:00','2026-09-30 12:00:00','seller',500)");
-        jdbc.update("INSERT INTO SALE VALUES(18,NULL,0,'COMPLETED','2026-09-30 12:00:00','2026-09-30 12:00:00','seller',500)");
+        for (int i=1;i<=15;i++) jdbc.update("INSERT INTO SALE VALUES(?,1,1,'COMPLETED','2026-09-30 23:59:59','2026-08-01 12:00:00',?,10,?)",i,i<=12?"seller":"manager",i<=10?"CASH":i<=14?"MPESA":null);
+        jdbc.update("INSERT INTO SALE VALUES(16,NULL,1,'ORDERS',NULL,'2026-09-30 12:00:00','seller',500,NULL)");
+        jdbc.update("INSERT INTO SALE VALUES(17,NULL,1,'COMPLETED','2026-10-01 00:00:00','2026-09-30 12:00:00','seller',500,NULL)");
+        jdbc.update("INSERT INTO SALE VALUES(18,NULL,0,'COMPLETED','2026-09-30 12:00:00','2026-09-30 12:00:00','seller',500,NULL)");
         jdbc.update("INSERT INTO UNIT VALUES(1,'kg')");
         jdbc.update("INSERT INTO PRODUCT VALUES(1,1,'P001','Camarão',1,400),(2,1,'P002','Peixe',1,100),(3,1,'P003','Inativo',0,50)");
         jdbc.update("INSERT INTO STOCK VALUES(1,1,1,3.500),(2,2,1,0),(3,3,1,2)");
@@ -40,6 +40,31 @@ class ReportServiceTests {
         check(result.metrics().get(2).value().intValueExact()==10);
         check(read(service,"sales","","",1).rows().size()==5);
         check(service.read("sales",LocalDate.of(2026,9,1),LocalDate.of(2026,9,30),"","","other",0,10,false).totalElements()==0);
+    }
+    @Test void cashCloseTotalsByPaymentMethodAndSeller() {
+        var service=service();
+        // Vendas 1–10 em numerário, 11–14 por M-Pesa, 15 sem forma registada; 13–15 registadas por "manager".
+        var cash=read(service,"cash","","",0);
+        check(cash.totalElements()==4);
+        var totals=new java.util.HashMap<String,java.math.BigDecimal>();
+        cash.metrics().forEach(m->totals.put(m.label(),m.value()));
+        check(totals.get("Total faturado").compareTo(new java.math.BigDecimal("150"))==0);
+        check(totals.get("Numerário").compareTo(new java.math.BigDecimal("100"))==0);
+        check(totals.get("M-Pesa").compareTo(new java.math.BigDecimal("40"))==0);
+        check(totals.get("e-Mola").signum()==0);
+        check(totals.get("Não registado").compareTo(new java.math.BigDecimal("10"))==0);
+        check(cash.rows().get(0).get(0).equals("Numerário") && cash.rows().get(0).get(2).toString().equals("10"));
+        check(read(service,"cash","","MPESA",0).metrics().get(0).value().compareTo(new java.math.BigDecimal("40"))==0);
+        check(service.read("cash",LocalDate.of(2026,9,1),LocalDate.of(2026,9,30),"","","manager",0,10,false).totalElements()==2);
+    }
+    @Test void salesShowAndFilterThePaymentMethod() {
+        var service=service();
+        var sales=read(service,"sales","","",0);
+        check(sales.columns().get(4).label().equals("Pagamento"));
+        check(read(service,"sales","","CASH",0).totalElements()==10);
+        check(read(service,"sales","","NONE",0).totalElements()==1);
+        check(read(service,"sales","","NONE",0).period().endsWith("Não registado"));
+        try { read(service,"sales","","BITCOIN",0); throw new AssertionError(); } catch (org.springframework.web.server.ResponseStatusException e) { check(e.getStatusCode().value()==400); }
     }
     @Test void stockAndMovementsRespectFiltersAndUnits() {
         var service=service();

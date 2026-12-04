@@ -15,11 +15,15 @@ public class SaleReceiptService {
     private final JdbcTemplate jdbc;
     public SaleReceiptService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
     public record Item(String product, String unit, BigDecimal quantity, BigDecimal unitPrice, BigDecimal subtotal) {}
-    public record Receipt(long id, String date, String client, String operator, BigDecimal total, BigDecimal roundingAdjustment, List<Item> items) {}
+    /** Pagamento no recibo; method é null nas vendas anteriores ao registo da forma de pagamento. */
+    public record Payment(String method, String label, String reference, BigDecimal amountReceived, BigDecimal change) {}
+    public record Receipt(long id, String date, String client, String operator, BigDecimal total, BigDecimal roundingAdjustment, List<Item> items, Payment payment) {}
     public Receipt receipt(Long id) {
-        var sales=jdbc.query("SELECT s.ID,COALESCE(s.COMPLETED_DATE,s.CREATED_DATE),CASE WHEN c.ID IS NULL THEN 'Consumidor final' ELSE TRIM(CONCAT(COALESCE(c.FIRST_NAME,''),' ',COALESCE(c.LAST_NAME,''))) END,COALESCE(s.CREATED_BY,'Não registado'),s.TOTAL_VALUE,s.SALE_STATUS FROM SALE s LEFT JOIN CLIENT c ON c.ID=s.CLIENT_ID WHERE s.ID=? AND s.STATUS=1",(rs,i)->{
+        var sales=jdbc.query("SELECT s.ID,COALESCE(s.COMPLETED_DATE,s.CREATED_DATE),CASE WHEN c.ID IS NULL THEN 'Consumidor final' ELSE TRIM(CONCAT(COALESCE(c.FIRST_NAME,''),' ',COALESCE(c.LAST_NAME,''))) END,COALESCE(s.CREATED_BY,'Não registado'),s.TOTAL_VALUE,s.SALE_STATUS,s.PAYMENT_METHOD,s.PAYMENT_REFERENCE,s.AMOUNT_RECEIVED,s.CHANGE_GIVEN FROM SALE s LEFT JOIN CLIENT c ON c.ID=s.CLIENT_ID WHERE s.ID=? AND s.STATUS=1",(rs,i)->{
             if (!"COMPLETED".equals(rs.getString(6))) throw new ResponseStatusException(HttpStatus.CONFLICT,"O recibo só está disponível para vendas concluídas");
-            return new Receipt(rs.getLong(1),rs.getTimestamp(2).toLocalDateTime().toString(),rs.getString(3).trim(),rs.getString(4),rs.getBigDecimal(5),BigDecimal.ZERO,List.of());
+            String method=rs.getString(7);
+            var payment=new Payment(method,method==null?"Não registado":mz.com.sgp.model.PaymentMethod.valueOf(method).label(),rs.getString(8),rs.getBigDecimal(9),rs.getBigDecimal(10));
+            return new Receipt(rs.getLong(1),rs.getTimestamp(2).toLocalDateTime().toString(),rs.getString(3).trim(),rs.getString(4),rs.getBigDecimal(5),BigDecimal.ZERO,List.of(),payment);
         },id);
         if(sales.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Venda não encontrada");
         var sale=sales.get(0);
@@ -29,6 +33,6 @@ public class SaleReceiptService {
         },id);
         BigDecimal adjustment = items.stream().anyMatch(item -> item.subtotal()==null) ? BigDecimal.ZERO
             : sale.total().subtract(items.stream().map(Item::subtotal).reduce(BigDecimal.ZERO,BigDecimal::add));
-        return new Receipt(sale.id(),sale.date(),sale.client(),sale.operator(),sale.total(),adjustment,items);
+        return new Receipt(sale.id(),sale.date(),sale.client(),sale.operator(),sale.total(),adjustment,items,sale.payment());
     }
 }
