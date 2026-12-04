@@ -52,12 +52,12 @@ public class SaleDTO extends AuditableDTO<SaleDTO> {
     public java.time.LocalDateTime getCompletedDate() { return completedDate; }
     public void setCompletedDate(java.time.LocalDateTime value) { completedDate = value; }
 
-    private mz.com.sgp.model.PaymentMethod paymentMethod;
+    private String paymentMethod;
     private String paymentReference;
     private java.math.BigDecimal amountReceived;
     private java.math.BigDecimal changeGiven;
-    public mz.com.sgp.model.PaymentMethod getPaymentMethod() { return paymentMethod; }
-    public void setPaymentMethod(mz.com.sgp.model.PaymentMethod value) { paymentMethod = value; }
+    public String getPaymentMethod() { return paymentMethod; }
+    public void setPaymentMethod(String value) { paymentMethod = value; }
     public String getPaymentReference() { return paymentReference; }
     public void setPaymentReference(String value) { paymentReference = value; }
     public java.math.BigDecimal getAmountReceived() { return amountReceived; }

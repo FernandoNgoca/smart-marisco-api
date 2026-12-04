@@ -41,7 +41,7 @@ public class SaleController {
     public mz.com.sgp.services.SaleReceiptService.Receipt receipt(@org.springframework.web.bind.annotation.PathVariable Long id) { return receipts.receipt(id); }
     public record OrderVersion(Long version) { }
     /** Concluir um pedido é quando o cliente paga, por isso leva a forma de pagamento. */
-    public record CompleteOrder(Long version, mz.com.sgp.model.PaymentMethod paymentMethod, String paymentReference,
+    public record CompleteOrder(Long version, String paymentMethod, String paymentReference,
             java.math.BigDecimal amountReceived) { }
 
     @GetMapping("/orders/{id}")

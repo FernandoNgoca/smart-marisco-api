@@ -23,10 +23,9 @@ public class ReportService {
     record Query(String title, String select, String from, String order, List<Column> columns, List<Object> args) {}
     private Column col(String label, String kind) { return new Column(label, kind); }
     private static final String NO_PAYMENT = "Não registado";
-    /** Nome da forma de pagamento em SQL, a partir do enum, para o relatório e a exportação mostrarem o mesmo texto. */
-    private static final String PAYMENT_LABEL = "CASE s.PAYMENT_METHOD "
-        + java.util.Arrays.stream(mz.com.sgp.model.PaymentMethod.values()).map(m -> "WHEN '" + m.name() + "' THEN '" + m.label() + "' ").reduce("", String::concat)
-        + "ELSE '" + NO_PAYMENT + "' END";
+    /** Nome da forma de pagamento (tabela PAYMENT_METHOD, ligada por pm); vendas antigas sem forma ficam "Não registado". */
+    private static final String PAYMENT_LABEL = "COALESCE(pm.NAME, s.PAYMENT_METHOD, '" + NO_PAYMENT + "')";
+    private static final String PAYMENT_JOIN = " LEFT JOIN PAYMENT_METHOD pm ON pm.CODE=s.PAYMENT_METHOD";
     /** Custo da venda a partir dos custos guardados nas linhas; NULL se alguma linha não tiver custo (vendas antigas). */
     private static final String SALE_COST = "(SELECT CASE WHEN SUM(CASE WHEN i.UNIT_COST IS NULL THEN 1 ELSE 0 END)>0 THEN NULL"
         + " ELSE ROUND(SUM(i.QUANTITY*i.UNIT_COST),2) END FROM SALE_ITEM i WHERE i.SALE_ID=s.ID AND i.STATUS=1)";
@@ -34,7 +33,7 @@ public class ReportService {
     private String paymentFilter(String filter, List<Object> args) {
         if (filter.isEmpty()) return "";
         if (filter.equals("NONE")) return " AND s.PAYMENT_METHOD IS NULL";
-        try { mz.com.sgp.model.PaymentMethod.valueOf(filter); } catch (IllegalArgumentException e) { throw bad("Forma de pagamento inválida"); }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM PAYMENT_METHOD WHERE CODE=?", Long.class, filter) == 0) throw bad("Forma de pagamento inválida");
         args.add(filter);
         return " AND s.PAYMENT_METHOD=?";
     }
@@ -70,7 +69,7 @@ public class ReportService {
         String like = "%" + search.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         switch (type) {
             case "sales" -> {
-                where = " FROM SALE s LEFT JOIN CLIENT c ON c.ID=s.CLIENT_ID WHERE s.STATUS=1 AND s.SALE_STATUS='COMPLETED' AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)>=? AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)<?";
+                where = " FROM SALE s LEFT JOIN CLIENT c ON c.ID=s.CLIENT_ID" + PAYMENT_JOIN + " WHERE s.STATUS=1 AND s.SALE_STATUS='COMPLETED' AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)>=? AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)<?";
                 args.add(from.atStartOfDay()); args.add(to.plusDays(1).atStartOfDay());
                 if (!seller.isEmpty()) { where += " AND s.CREATED_BY=?"; args.add(seller); }
                 where += paymentFilter(filter, args);
@@ -79,12 +78,12 @@ public class ReportService {
             }
             case "cash" -> {
                 // Fecho de caixa: vendas concluídas no período por forma de pagamento e por quem as registou.
-                where = " FROM SALE s WHERE s.STATUS=1 AND s.SALE_STATUS='COMPLETED' AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)>=? AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)<?";
+                where = " FROM SALE s" + PAYMENT_JOIN + " WHERE s.STATUS=1 AND s.SALE_STATUS='COMPLETED' AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)>=? AND COALESCE(s.COMPLETED_DATE,s.CREATED_DATE)<?";
                 args.add(from.atStartOfDay()); args.add(to.plusDays(1).atStartOfDay());
                 if (!seller.isEmpty()) { where += " AND s.CREATED_BY=?"; args.add(seller); }
                 where += paymentFilter(filter, args);
                 q = new Query("Fecho de caixa", PAYMENT_LABEL + ", COALESCE(s.CREATED_BY,'Não registado'), COUNT(*), SUM(s.TOTAL_VALUE)",
-                    where + " GROUP BY s.PAYMENT_METHOD, s.CREATED_BY", "SUM(s.TOTAL_VALUE) DESC, s.PAYMENT_METHOD, s.CREATED_BY",
+                    where + " GROUP BY s.PAYMENT_METHOD, pm.NAME, s.CREATED_BY", "SUM(s.TOTAL_VALUE) DESC, s.PAYMENT_METHOD, s.CREATED_BY",
                     List.of(col("Forma de pagamento", "text"), col("Registado por", "text"), col("Vendas", "number"), col("Total (MT)", "money")), args);
             }
             case "products" -> {
@@ -132,8 +131,12 @@ public class ReportService {
             jdbc.query("SELECT COALESCE(s.PAYMENT_METHOD,'NONE'), SUM(s.TOTAL_VALUE)" + totals + " GROUP BY s.PAYMENT_METHOD",
                 rs -> { byMethod.put(rs.getString(1), rs.getBigDecimal(2)); }, args.toArray());
             metrics.add(new Metric("Total faturado", byMethod.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add), "money"));
-            for (var method : mz.com.sgp.model.PaymentMethod.values())
-                metrics.add(new Metric(method.label(), byMethod.getOrDefault(method.name(), BigDecimal.ZERO), "money"));
+            // Formas ativas pela ordem definida, mais as desativadas que ainda tenham vendas no período.
+            jdbc.query("SELECT CODE, NAME, STATUS FROM PAYMENT_METHOD ORDER BY SORT_ORDER, NAME", rs -> {
+                String code = rs.getString(1);
+                if (rs.getInt(3) == 1 || byMethod.containsKey(code))
+                    metrics.add(new Metric(rs.getString(2), byMethod.getOrDefault(code, BigDecimal.ZERO), "money"));
+            });
             if (byMethod.containsKey("NONE")) metrics.add(new Metric(NO_PAYMENT, byMethod.get("NONE"), "money"));
         } else metrics.add(new Metric(type.equals("sales") ? "Vendas concluídas" : type.equals("products") ? "Produtos vendidos" : "Registos", BigDecimal.valueOf(count), "number"));
         if (type.equals("sales")) {
@@ -182,7 +185,7 @@ public class ReportService {
         if (!search.isEmpty() && !type.equals("sales") && !type.equals("cash")) period += " · Produto: " + search;
         boolean salesLike = type.equals("sales") || type.equals("cash");
         if (!seller.isEmpty() && salesLike) period += " · Registado por: " + seller;
-        if (!filter.isEmpty() && salesLike) period += " · " + (filter.equals("NONE") ? NO_PAYMENT : mz.com.sgp.model.PaymentMethod.valueOf(filter).label());
+        if (!filter.isEmpty() && salesLike) period += " · " + (filter.equals("NONE") ? NO_PAYMENT : jdbc.queryForObject("SELECT NAME FROM PAYMENT_METHOD WHERE CODE=?", String.class, filter));
         if (!filter.isEmpty() && !salesLike) period += " · " + switch(filter) { case "low" -> "Stock baixo"; case "empty" -> "Esgotado"; case "ENTRY" -> "Entradas"; case "ADJUST" -> "Quebras e ajustes"; default -> "Saídas"; };
         return new Report(q.title(), period, java.time.LocalDateTime.now().toString(), q.columns(), rows, count, metrics);
     }

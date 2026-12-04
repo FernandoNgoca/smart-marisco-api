@@ -47,7 +47,18 @@ class OrderLifecycleTests {
         product = new ProductEntity(); product.setName("Camarão"); product.setDescription("Teste"); product.setCode("test-order");
         product.setPrice(BigDecimal.ONE); product.setSalePrice(new BigDecimal("100.00")); product.setSpeciesId(species.getId()); product.setUnitId(unit.getId()); em.persist(product);
         client = new ClientEntity(); client.setFirstName("Cliente"); client.setPhoneNumber("840000000"); client.setType(ClientType.values()[0]); em.persist(client);
-        stock = new StockEntity(); stock.setProductId(product.getId()); stock.setQuantity(new BigDecimal("10")); em.persist(stock); em.flush();
+        stock = new StockEntity(); stock.setProductId(product.getId()); stock.setQuantity(new BigDecimal("10")); em.persist(stock);
+        // As formas de pagamento vêm da migração V16; nos testes o esquema é gerado, por isso cria-se aqui.
+        method("CASH", "Numerário", true, ReferenceMode.NONE);
+        method("MPESA", "M-Pesa", false, ReferenceMode.OPTIONAL);
+        method("CARD", "Cartão / POS", false, ReferenceMode.OPTIONAL);
+        method("TRANSFER", "Transferência", false, ReferenceMode.REQUIRED);
+        em.flush();
+    }
+    PaymentMethodEntity method(String code, String name, boolean change, ReferenceMode reference) {
+        var method = new PaymentMethodEntity(); method.setCode(code); method.setName(name);
+        method.setRequiresChange(change); method.setReferenceMode(reference); em.persist(method);
+        return method;
     }
     @Test
     @WithMockUser(roles = "MANAGER")
@@ -134,7 +145,7 @@ class OrderLifecycleTests {
         assertThat(em.find(ClientEntity.class, client.getId()).getStatus()).isEqualTo(EntityState.INACTIVE);
     }
 
-    static final PaymentDTO CARD = new PaymentDTO(PaymentMethod.CARD, null, null);
+    static final PaymentDTO CARD = new PaymentDTO("CARD", null, null);
     SaleDTO create(String quantity) {
         var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.ORDERS); sale.setClientId(client.getId()); sale.setTotalValue(BigDecimal.ONE);
         var line = new SaleItemDTO(); line.setProductId(product.getId()); line.setQuantity(new BigDecimal(quantity)); line.setUnitPrice(BigDecimal.ONE);
@@ -155,7 +166,7 @@ class OrderLifecycleTests {
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
         assertThat(movements.count()).isEqualTo(1);
     }
-    SaleDTO sell(String quantity, PaymentMethod method, String reference, String received) {
+    SaleDTO sell(String quantity, String method, String reference, String received) {
         var sale = new SaleDTO(); sale.setSaleStatus(SaleStatus.COMPLETED);
         sale.setPaymentMethod(method); sale.setPaymentReference(reference);
         sale.setAmountReceived(received == null ? null : new BigDecimal(received));
@@ -163,13 +174,13 @@ class OrderLifecycleTests {
         return service.create(sale, List.of(line));
     }
     @Test void directSaleRecordsPaymentAndChange() {
-        var cash = sell("2", PaymentMethod.CASH, "ignorada", "500");
+        var cash = sell("2", "CASH", "ignorada", "500");
         assertThat(cash.getTotalValue()).isEqualByComparingTo("200");
         assertThat(cash.getAmountReceived()).isEqualByComparingTo("500");
         assertThat(cash.getChangeGiven()).isEqualByComparingTo("300");
         assertThat(cash.getPaymentReference()).isNull();
-        var mpesa = sell("1", PaymentMethod.MPESA, "  QWE123  ", "999");
-        assertThat(mpesa.getPaymentMethod()).isEqualTo(PaymentMethod.MPESA);
+        var mpesa = sell("1", "MPESA", "  QWE123  ", "999");
+        assertThat(mpesa.getPaymentMethod()).isEqualTo("MPESA");
         assertThat(mpesa.getPaymentReference()).isEqualTo("QWE123");
         assertThat(mpesa.getAmountReceived()).isNull();
         assertThat(mpesa.getChangeGiven()).isNull();
@@ -177,26 +188,31 @@ class OrderLifecycleTests {
     }
     @Test void directSaleWithoutValidPaymentMovesNothing() {
         assertThatThrownBy(() -> sell("1", null, null, null)).hasMessageContaining("forma de pagamento");
-        assertThatThrownBy(() -> sell("2", PaymentMethod.CASH, null, null)).hasMessageContaining("valor entregue");
-        assertThatThrownBy(() -> sell("2", PaymentMethod.CASH, null, "199.99")).hasMessageContaining("menor que o total");
-        assertThatThrownBy(() -> sell("2", PaymentMethod.CASH, null, "200.001")).hasMessageContaining("2 casas decimais");
-        assertThatThrownBy(() -> sell("1", PaymentMethod.TRANSFER, "x".repeat(61), null)).hasMessageContaining("60 caracteres");
+        assertThatThrownBy(() -> sell("2", "CASH", null, null)).hasMessageContaining("valor entregue");
+        assertThatThrownBy(() -> sell("2", "CASH", null, "199.99")).hasMessageContaining("menor que o total");
+        assertThatThrownBy(() -> sell("2", "CASH", null, "200.001")).hasMessageContaining("2 casas decimais");
+        assertThatThrownBy(() -> sell("1", "TRANSFER", "x".repeat(61), null)).hasMessageContaining("60 caracteres");
+        assertThatThrownBy(() -> sell("1", "TRANSFER", "  ", null)).hasMessageContaining("referência do pagamento por Transferência");
+        assertThatThrownBy(() -> sell("1", "BITCOIN", null, null)).hasMessageContaining("inválida ou desativada");
+        var mpesa = em.createQuery("select m from PaymentMethodEntity m where m.code='MPESA'", PaymentMethodEntity.class).getSingleResult();
+        mpesa.setStatus(mz.com.sgp.config.audit.entity.EntityState.INACTIVE); em.flush();
+        assertThatThrownBy(() -> sell("1", "MPESA", null, null)).hasMessageContaining("inválida ou desativada");
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
         assertThat(movements.count()).isZero();
     }
     @Test void completingOrderRequiresPayment() {
         var order = create("3");
         assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), null)).hasMessageContaining("forma de pagamento");
-        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), new PaymentDTO(PaymentMethod.CASH, null, new BigDecimal("299"))))
+        assertThatThrownBy(() -> service.complete(order.getId(), order.getVersion(), new PaymentDTO("CASH", null, new BigDecimal("299"))))
             .hasMessageContaining("menor que o total");
         assertThat(sales.findById(order.getId()).orElseThrow().getSaleStatus()).isEqualTo(SaleStatus.ORDERS);
         assertThat(stock.getQuantity()).isEqualByComparingTo("10");
-        var done = service.complete(order.getId(), order.getVersion(), new PaymentDTO(PaymentMethod.CASH, null, new BigDecimal("300")));
+        var done = service.complete(order.getId(), order.getVersion(), new PaymentDTO("CASH", null, new BigDecimal("300")));
         assertThat(done.getChangeGiven()).isEqualByComparingTo("0");
         assertThat(stock.getQuantity()).isEqualByComparingTo("7");
     }
     @Test void saleLinesKeepTheCostOfWhenTheyWereSoldOrDelivered() {
-        var sale = sell("2", PaymentMethod.CARD, null, null);
+        var sale = sell("2", "CARD", null, null);
         product.setPrice(new BigDecimal("40")); em.flush();
         var order = create("1");
         assertThat(service.detail(order.getId()).getItems().get(0).getUnitCost()).isEqualByComparingTo("40");
@@ -223,7 +239,7 @@ class OrderLifecycleTests {
             new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                 org.springframework.security.core.userdetails.User.withUsername("ngoca").password("x").roles("MANAGER").build(), null, java.util.List.of()));
         try {
-            service.complete(done.getId(), done.getVersion(), new PaymentDTO(PaymentMethod.MPESA, null, null));
+            service.complete(done.getId(), done.getVersion(), new PaymentDTO("MPESA", null, null));
             service.cancel(canceled.getId(), canceled.getVersion());
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();

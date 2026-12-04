@@ -26,12 +26,14 @@ public class OrderLifecycleService {
     private final StockRepository stocks;
     private final StockMovementServices movements;
     private final AuditService audit;
+    private final PaymentMethodService paymentMethods;
 
     public OrderLifecycleService(SaleRepository sales, SaleItemRepository items, ProductRepository products,
-            ClientRepository clients, StockRepository stocks, StockMovementServices movements, AuditService audit) {
+            ClientRepository clients, StockRepository stocks, StockMovementServices movements, AuditService audit, PaymentMethodService paymentMethods) {
         this.sales = sales; this.items = items; this.products = products;
         this.clients = clients; this.stocks = stocks; this.movements = movements;
         this.audit = audit;
+        this.paymentMethods = paymentMethods;
     }
 
     public SaleDTO create(SaleDTO input, List<SaleItemDTO> requested) {
@@ -103,7 +105,7 @@ public class OrderLifecycleService {
         sale.setSaleStatus(SaleStatus.COMPLETED);
         sale.setCompletedDate(LocalDateTime.now());
         audit.record(AuditAction.ORDER_COMPLETED, "SALE", id, "Pedido #" + id + " concluído · " + AuditService.money(sale.getTotalValue())
-            + " · " + sale.getPaymentMethod().label());
+            + " · " + paymentMethods.active(sale.getPaymentMethod()).map(PaymentMethodEntity::getName).orElse(sale.getPaymentMethod()));
         return dto(sale);
     }
 
@@ -193,10 +195,14 @@ public class OrderLifecycleService {
      * Valida tudo antes de tocar na venda, para um pagamento recusado não deixar o pedido alterado.
      */
     private void pay(SaleEntity sale, PaymentDTO payment) {
-        if (payment == null || payment.method() == null) throw error(HttpStatus.BAD_REQUEST, "Indique a forma de pagamento");
-        boolean cash = payment.method() == PaymentMethod.CASH;
-        String reference = payment.reference() == null ? "" : payment.reference().trim();
-        if (!cash && reference.length() > 60) throw error(HttpStatus.BAD_REQUEST, "A referência do pagamento deve ter no máximo 60 caracteres");
+        if (payment == null || payment.method() == null || payment.method().isBlank()) throw error(HttpStatus.BAD_REQUEST, "Indique a forma de pagamento");
+        var method = paymentMethods.active(payment.method())
+            .orElseThrow(() -> error(HttpStatus.BAD_REQUEST, "Forma de pagamento inválida ou desativada"));
+        boolean cash = method.isRequiresChange();
+        String reference = payment.reference() == null || method.getReferenceMode() == ReferenceMode.NONE ? "" : payment.reference().trim();
+        if (reference.length() > 60) throw error(HttpStatus.BAD_REQUEST, "A referência do pagamento deve ter no máximo 60 caracteres");
+        if (reference.isEmpty() && method.getReferenceMode() == ReferenceMode.REQUIRED)
+            throw error(HttpStatus.BAD_REQUEST, "Indique a referência do pagamento por " + method.getName());
         BigDecimal received = null;
         if (cash) {
             received = payment.amountReceived();
@@ -209,8 +215,8 @@ public class OrderLifecycleService {
                     + " MT) é menor que o total (" + sale.getTotalValue().toPlainString() + " MT)");
             received = received.setScale(2, RoundingMode.HALF_UP);
         }
-        sale.setPaymentMethod(payment.method());
-        sale.setPaymentReference(cash || reference.isEmpty() ? null : reference);
+        sale.setPaymentMethod(method.getCode());
+        sale.setPaymentReference(reference.isEmpty() ? null : reference);
         sale.setAmountReceived(received);
         sale.setChangeGiven(cash ? received.subtract(sale.getTotalValue()) : null);
     }
