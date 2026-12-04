@@ -11,7 +11,8 @@ import org.springframework.http.*;
 @PreAuthorize("hasRole('MANAGER') and !hasRole('ADMIN')")
 public class ReportController {
     private final ReportService service;
-    public ReportController(ReportService service) { this.service = service; }
+    private final mz.com.sgp.services.CompanyService company;
+    public ReportController(ReportService service, mz.com.sgp.services.CompanyService company) { this.service = service; this.company = company; }
     @GetMapping("/{type}")
     public ReportService.Report report(@PathVariable String type,
         @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
@@ -30,6 +31,6 @@ public class ReportController {
         var report = service.read(type, from, to, search, filter, seller, 0, 10000, true);
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=relatorio-" + type + ".xlsx")
             .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-            .body(ReportWorkbook.write(report));
+            .body(ReportWorkbook.write(report, company.get().name(), company.logoPng()));
     }
 }

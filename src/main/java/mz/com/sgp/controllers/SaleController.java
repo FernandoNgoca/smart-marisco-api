@@ -40,6 +40,9 @@ public class SaleController {
     @GetMapping("/{id}/receipt")
     public mz.com.sgp.services.SaleReceiptService.Receipt receipt(@org.springframework.web.bind.annotation.PathVariable Long id) { return receipts.receipt(id); }
     public record OrderVersion(Long version) { }
+    /** Concluir um pedido é quando o cliente paga, por isso leva a forma de pagamento. */
+    public record CompleteOrder(Long version, String paymentMethod, String paymentReference,
+            java.math.BigDecimal amountReceived) { }
 
     @GetMapping("/orders/{id}")
     public SaleRequestDTO order(@org.springframework.web.bind.annotation.PathVariable Long id) { return orders.detail(id); }
@@ -49,8 +52,9 @@ public class SaleController {
         return orders.update(id, request);
     }
     @PostMapping("/orders/{id}/complete")
-    public SaleDTO completeOrder(@org.springframework.web.bind.annotation.PathVariable Long id, @RequestBody OrderVersion request) {
-        return orders.complete(id, request.version());
+    public SaleDTO completeOrder(@org.springframework.web.bind.annotation.PathVariable Long id, @RequestBody CompleteOrder request) {
+        return orders.complete(id, request.version(),
+            new mz.com.sgp.data.dto.PaymentDTO(request.paymentMethod(), request.paymentReference(), request.amountReceived()));
     }
     @PostMapping("/orders/{id}/cancel")
     public SaleDTO cancelOrder(@org.springframework.web.bind.annotation.PathVariable Long id, @RequestBody OrderVersion request) {

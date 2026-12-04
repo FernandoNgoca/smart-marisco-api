@@ -24,9 +24,12 @@ public class StockMovementDTO extends AuditableDTO<StockMovementDTO> {
 
 	private BigDecimal quantity;
     private String description;
+    private mz.com.sgp.model.AdjustmentReason reason;
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
     private String createdBy;
     public String getDescription() { return description; }
+    public mz.com.sgp.model.AdjustmentReason getReason() { return reason; }
+    public void setReason(mz.com.sgp.model.AdjustmentReason reason) { this.reason = reason; }
     public void setDescription(String description) { this.description = description; }
     public String getCreatedBy() { return createdBy; }
     public void setCreatedBy(String createdBy) { this.createdBy = createdBy; }
